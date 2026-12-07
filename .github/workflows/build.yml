@@ -25,7 +25,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build:
+  linux:
     name: Linux AppImage
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -105,7 +105,7 @@ jobs:
       - name: Upload the build
         uses: actions/upload-artifact@v4
         with:
-          name: openbot-local-${{ github.ref_name }}-${{ github.run_number }}
+          name: linux-${{ github.ref_name }}-${{ github.run_number }}
           path: artifacts/*
           if-no-files-found: error
 
@@ -117,3 +117,195 @@ jobs:
             artifacts/*.AppImage
             artifacts/SHA256SUMS
           generate_release_notes: true
+
+  windows:
+    name: Windows installer
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - name: Check out this repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check out the fork at the pinned base and apply the patches
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init --quiet source
+          git -C source remote add origin "https://github.com/${FORK_REPOSITORY}.git"
+          git -C source fetch --quiet --filter=blob:none origin "${BASE_REF}"
+          git -C source checkout --quiet FETCH_HEAD
+          git -C source config user.name "openbot-local CI"
+          git -C source config user.email "openbot-local@users.noreply.github.com"
+
+          shopt -s nullglob
+          patches=(patches/*.patch)
+          if [ "${#patches[@]}" -eq 0 ]; then
+            echo "No patches found in patches/." >&2
+            exit 1
+          fi
+          git -C source am --keep-cr "${patches[@]/#/$PWD/}"
+          git -C source log --oneline -n 10
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Install dependencies
+        working-directory: source
+        run: bun install --frozen-lockfile
+
+      - name: Build the Windows installer
+        working-directory: source
+        run: bun run dist:win
+
+      - name: Collect the installer and checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts
+          shopt -s nullglob
+          installers=(source/dist/*.exe)
+          if [ "${#installers[@]}" -lt 1 ]; then
+            echo "No Windows installer found in source/dist." >&2
+            exit 1
+          fi
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            label="${GITHUB_REF_NAME#v}"
+          else
+            label="build-${GITHUB_RUN_NUMBER}"
+          fi
+          cp "${installers[0]}" "artifacts/OpenBot-local-${label}-x64-setup.exe"
+          (cd artifacts && sha256sum ./*.exe > SHA256SUMS)
+          cat artifacts/SHA256SUMS
+
+      - name: Upload the build
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-${{ github.ref_name }}-${{ github.run_number }}
+          path: artifacts/*
+          if-no-files-found: error
+
+      - name: Publish the release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            artifacts/*.exe
+            artifacts/SHA256SUMS
+
+  macos:
+    name: macOS dmg
+    runs-on: macos-15
+    timeout-minutes: 120
+    steps:
+      - name: Check out this repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check out the fork at the pinned base and apply the patches
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init --quiet source
+          git -C source remote add origin "https://github.com/${FORK_REPOSITORY}.git"
+          git -C source fetch --quiet --filter=blob:none origin "${BASE_REF}"
+          git -C source checkout --quiet FETCH_HEAD
+          git -C source config user.name "openbot-local CI"
+          git -C source config user.email "openbot-local@users.noreply.github.com"
+
+          shopt -s nullglob
+          patches=(patches/*.patch)
+          if [ "${#patches[@]}" -eq 0 ]; then
+            echo "No patches found in patches/." >&2
+            exit 1
+          fi
+          git -C source am --keep-cr "${patches[@]/#/$PWD/}"
+          git -C source log --oneline -n 10
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Install dependencies
+        working-directory: source
+        run: bun install --frozen-lockfile
+
+      - name: Prepare the runtimes
+        working-directory: source
+        run: |
+          bun run voice:prepare-runtime
+          bun run prepare:remote-desktop-runtime
+          bun run verify:remote-desktop-runtime
+          bun run prepare:cua-driver
+
+      - name: Build the renderer and main processes
+        working-directory: source
+        run: bun run build
+
+      # The repo config wants Apple Developer ID signing and notarization. This
+      # fork build has no Apple credentials, so both are turned off; the dmg is
+      # unsigned and Gatekeeper will ask for an approval on first start.
+      - name: Package the macOS dmg
+        working-directory: source
+        run: bunx electron-builder --mac --x64 --arm64 --config.mac.identity=null --config.mac.notarize=false --publish never
+
+      - name: Collect the dmg files and checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts
+          shopt -s nullglob
+          dmgs=(source/dist/*.dmg)
+          if [ "${#dmgs[@]}" -lt 1 ]; then
+            echo "No dmg found in source/dist." >&2
+            exit 1
+          fi
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            label="${GITHUB_REF_NAME#v}"
+          else
+            label="build-${GITHUB_RUN_NUMBER}"
+          fi
+          for dmg in "${dmgs[@]}"; do
+            case "$dmg" in
+              *x64*) arch="x64" ;;
+              *arm64*) arch="arm64" ;;
+              *) arch="" ;;
+            esac
+            if [ -n "$arch" ]; then
+              cp "$dmg" "artifacts/OpenBot-local-${label}-${arch}.dmg"
+            else
+              cp "$dmg" "artifacts/$(basename "${dmg%.dmg}")-local-${label}.dmg"
+            fi
+          done
+          (cd artifacts && shasum -a 256 ./*.dmg > SHA256SUMS)
+          cat artifacts/SHA256SUMS
+
+      - name: Upload the build
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-${{ github.ref_name }}-${{ github.run_number }}
+          path: artifacts/*
+          if-no-files-found: error
+
+      - name: Publish the release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            artifacts/*.dmg
+            artifacts/SHA256SUMS
