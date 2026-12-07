@@ -80,6 +80,10 @@ jobs:
 
       - name: Build the Linux AppImage
         working-directory: source
+        env:
+          # The runtime download hits the GitHub API; anonymous lookups from
+          # shared runner IPs are rate limited (HTTP 403), a token is not.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: bun run dist:linux
 
       - name: Collect the AppImage and checksums
@@ -168,6 +172,8 @@ jobs:
 
       - name: Build the Windows installer
         working-directory: source
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: bun run dist:win
 
       - name: Collect the installer and checksums
@@ -251,6 +257,8 @@ jobs:
 
       - name: Prepare the runtimes
         working-directory: source
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           bun run voice:prepare-runtime
           bun run prepare:remote-desktop-runtime
@@ -266,6 +274,8 @@ jobs:
       # unsigned and Gatekeeper will ask for an approval on first start.
       - name: Package the macOS dmg
         working-directory: source
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: bunx electron-builder --mac --x64 --arm64 --config.mac.identity=null --config.mac.notarize=false --publish never
 
       - name: Collect the dmg files and checksums
