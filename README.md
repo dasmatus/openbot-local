@@ -2,7 +2,7 @@
 
 A public build repository for the local-only OpenBot desktop app.
 
-It takes the fork at [dasmatus/openbot](https://github.com/dasmatus/openbot),
+It takes upstream OpenBot ([nightly-labs/openbot](https://github.com/nightly-labs/openbot)),
 applies the local-only patches in [`patches/`](patches), builds the Linux
 AppImage in GitHub Actions, and publishes it as a GitHub release.
 
@@ -10,8 +10,8 @@ AppImage in GitHub Actions, and publishes it as a GitHub release.
 
 - `patches/*.patch` is the local-only change set, exported from the fork's
   `local-only-no-account` branch with `git format-patch`.
-- The workflow checks out the fork at the pinned `BASE_REF` (the upstream
-  commit the patch set applies to), runs `git am` over the patches, then runs
+- The workflow checks out upstream OpenBot at the pinned `BASE_REF` (the
+  upstream commit the patch set applies to), runs `git am` over the patches, then runs
   `bun install --frozen-lockfile` and `bun run dist:linux`.
 - Every push and pull request builds the Linux AppImage, the Windows NSIS
   installer, and the macOS dmg (x64 and arm64), and uploads them as workflow
