@@ -1,0 +1,1004 @@
+From e68a184e6397402d9edbf9fdb0aa1f97e64626a3 Mon Sep 17 00:00:00 2001
+From: OpenBot <335604065+openbotgit[bot]@users.noreply.github.com>
+Date: Sun, 6 Dec 2026 11:45:16 +0100
+Subject: [PATCH 5/7] local-only fork: gate hosted settings for the local
+ account, wire the cloud features switch, translate strings
+
+---
+ LOCAL_ONLY.md                                 |  71 ----------
+ launch-local-only.sh                          |  19 ---
+ packages/contracts/src/ipc-app-auth.ts        |   1 +
+ packages/contracts/src/ipc-app-behavior.ts    |   2 +
+ packages/i18n/src/messages/ar/settings.ts     |   4 +-
+ packages/i18n/src/messages/de/settings.ts     |   4 +-
+ packages/i18n/src/messages/es/settings.ts     |   4 +-
+ packages/i18n/src/messages/fr/settings.ts     |   4 +-
+ .../features/settings/SettingsProfileTab.tsx  |  33 +++--
+ src/main/account-service-access.ts            |  11 +-
+ src/main/app-behavior-service.ts              |  20 ++-
+ src/main/ipc/app-handlers.ts                  |   2 +
+ src/main/ipc/app-inputs.ts                    |   1 +
+ src/preload/app-decoding.test.ts              |  44 +++++++
+ src/preload/app-decoding.ts                   |   6 +
+ src/renderer/src/WorkspaceOverlays.tsx        |   6 +-
+ src/renderer/src/WorkspaceShell.tsx           |   5 +-
+ .../src/features/account/account-context.tsx  |  16 ++-
+ .../src/features/settings/SettingsModal.tsx   | 124 +++++++++++-------
+ .../features/settings/settings-context.tsx    |  11 ++
+ .../src/features/settings/settings-tabs.ts    |  10 ++
+ .../src/features/sidebar/WorkspaceSidebar.tsx |   5 +-
+ src/renderer/src/global-search-sources.ts     |   5 +-
+ src/renderer/src/preview/mock-openbot.ts      |   1 +
+ 24 files changed, 242 insertions(+), 167 deletions(-)
+ delete mode 100644 LOCAL_ONLY.md
+ delete mode 100755 launch-local-only.sh
+
+diff --git a/LOCAL_ONLY.md b/LOCAL_ONLY.md
+deleted file mode 100644
+index c40300e..0000000
+--- a/LOCAL_ONLY.md
++++ /dev/null
+@@ -1,71 +0,0 @@
+-# OpenBot — local-only fork
+-
+-This fork runs fully locally. No OpenBot account, sign-in, or hosted service is
+-needed for agents, memory, skills, routines, chats, files, or the browser.
+-
+-## What changed
+-
+-- `src/main/account-service-access.ts`: local-only mode is on by default
+-  (`OPENBOT_LOCAL_ONLY=0` opts out for development against a local account API).
+-- `src/main/central-auth-manager.ts`: initialization reports a synthetic
+-  "Local user" account instead of querying `api.openbot.run`; all authorized
+-  account requests fail locally without making a network call.
+-- `src/renderer/src/features/account/account-context.tsx`: the renderer starts
+-  with the local account, so no sign-in screen blocks the workspace.
+-- `src/main/application-services.ts` and `src/renderer/src/analytics.ts`:
+-  analytics and error reporting are disabled; no OpenPanel events are sent.
+-
+-Local data is unchanged: agents, conversations, memories, skills and routines
+-remain in `openbot.db` under the Electron user-data directory.
+-
+-## Launching this fork
+-
+-Use `./launch-local-only.sh` from this directory. It starts the fork's own
+-Electron binary with `out/main/start.js` and an isolated user-data directory
+-(`.local-only-user-data`), so it never touches the packaged app or its profile.
+-To use a backed-up copy of an existing profile instead:
+-
+-```bash
+-OPENBOT_USER_DATA_DIR=/path/to/copied/profile ./launch-local-only.sh
+-```
+-
+-Do not point it at the running app's user-data directory while that app is
+-open. No system files are changed.
+-
+-## What still needs the network
+-
+-- The AI model provider you choose (Codex, Claude, Grok, OpenCode, etc.) and
+-  its own sign-in or API key. This is a provider credential, not an OpenBot
+-  account. Local-only providers such as Ollama / LM Studio need no account.
+-- Visited web pages and MCP plugins that connect to their own services.
+-- Marketplace listings, remote/hosted servers, mobile connect, credits,
+-  publishing and multi-device sync are disabled; they are hosted features.
+-
+-## Telemetry inventory and default state
+-
+-Non-essential telemetry is OFF by default. It is enabled only by explicit
+-opt-in with `OPENBOT_TELEMETRY_OPT_IN=1`; no preference starts pre-enabled.
+-This aligns with GDPR data-protection-by-default and ePrivacy consent
+-expectations for EU users. Strictly necessary local storage is unaffected.
+-
+-| Path | File | Default in this fork |
+-|---|---|---|
+-| Desktop host analytics (OpenPanel `analytics.openbot.run`) | `src/main/application-services.ts`, `src/main/analytics.ts` | Off unless explicit opt-in |
+-| Renderer analytics and error reports | `src/renderer/src/analytics.ts` | Off unless explicit opt-in |
+-| Account-activity reporter | `src/main/account-activity-reporter.ts`, wired in `application-services.ts` | Off; follows the same preference |
+-| Analytics preference file | `src/main/analytics-preference-store.ts` | `false` until consent is saved |
+-| Error-report queue (OpenPanel transport) | `src/main/application-services.ts` | Off (part of `analyticsEnabled`) |
+-| Install id / inventory files | `src/main/analytics-install-id.ts`, `analytics-inventory.ts` | Not created while telemetry is off |
+-
+-The hosted account APIs themselves are disabled in local-only mode, so no
+-account activity, device pairing, hosted server or sync data leaves the machine.
+-
+-## Verification
+-
+-- `bun run typecheck:node` — passed
+-- `bun run typecheck:renderer` — passed
+-- `bun run build` — passed
+-- `bun run test:desktop -- src/preload/app-decoding.test.ts` — 154 passed
+-- `bun run test:backend` — 1659 passed, 1 pre-existing upstream failure in
+-  `agent-database-version.test.ts` (reproduced on pristine HEAD; unrelated to
+-  this fork)
+diff --git a/launch-local-only.sh b/launch-local-only.sh
+deleted file mode 100755
+index d0a8ca9..0000000
+--- a/launch-local-only.sh
++++ /dev/null
+@@ -1,19 +0,0 @@
+-#!/usr/bin/env bash
+-# Launch the local-only OpenBot fork without touching /opt/openbot or the
+-# currently running app. Uses an isolated user-data directory by default.
+-set -euo pipefail
+-
+-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+-ELECTRON="$ROOT/node_modules/electron/dist/electron"
+-
+-# Isolated data dir. To use a copy of the real profile instead, set
+-# OPENBOT_USER_DATA_DIR to a backed-up copy path before running this script.
+-USER_DATA_DIR="${OPENBOT_USER_DATA_DIR:-$ROOT/.local-only-user-data}"
+-mkdir -p "$USER_DATA_DIR"
+-
+-export OPENBOT_LOCAL_ONLY=1
+-
+-exec "$ELECTRON" \
+-  --no-sandbox \
+-  --user-data-dir="$USER_DATA_DIR" \
+-  "$ROOT/out/main/start.js" "$@"
+diff --git a/packages/contracts/src/ipc-app-auth.ts b/packages/contracts/src/ipc-app-auth.ts
+index 157629f..9f0eeee 100644
+--- a/packages/contracts/src/ipc-app-auth.ts
++++ b/packages/contracts/src/ipc-app-auth.ts
+@@ -21,6 +21,7 @@ export interface AppInfo {
+   hourCycle?: HourCycle;
+   aboveAppsSupport?: AboveAppsSupport;
+   dynamicIslandUnavailable?: boolean;
++  localOnly?: boolean;
+ }
+ 
+ export const UPDATE_PHASES = [
+diff --git a/packages/contracts/src/ipc-app-behavior.ts b/packages/contracts/src/ipc-app-behavior.ts
+index cf372b4..312c4ff 100644
+--- a/packages/contracts/src/ipc-app-behavior.ts
++++ b/packages/contracts/src/ipc-app-behavior.ts
+@@ -10,6 +10,7 @@ export interface AppBehaviorPreference {
+   quitGuard: QuitGuard | null;
+   useGpu: boolean | null;
+   useGpuAtStart: boolean | null;
++  cloudFeatures?: boolean;
+ }
+ 
+ export interface AppBehaviorPreferenceChange {
+@@ -19,4 +20,5 @@ export interface AppBehaviorPreferenceChange {
+   keepAwakeOnBattery?: boolean;
+   quitGuard?: QuitGuard;
+   useGpu?: boolean;
++  cloudFeatures?: boolean;
+ }
+diff --git a/packages/i18n/src/messages/ar/settings.ts b/packages/i18n/src/messages/ar/settings.ts
+index 948d6d6..7574651 100644
+--- a/packages/i18n/src/messages/ar/settings.ts
++++ b/packages/i18n/src/messages/ar/settings.ts
+@@ -399,7 +399,7 @@ export const messages = {
+   "settings.analytics.title": "ربط التحليلات بحسابي",
+   "settings.analytics.description":
+     "مفعّل: تُرسل بيانات الاستخدام والموثوقية الوصفية إلى تحليلات OpenBot المستضافة ذاتيًا مع معرّف حسابك وبريدك الإلكتروني، ومع المواقع التي تزورها أنت ووكلاؤك، واستخدام الأدوات وملخص يومي لإعدادك. متوقف: يُرسل الاستخدام الأساسي فقط، مثل الأدوار وأعداد الرموز، مع معرّف تثبيت عشوائي. لا تُرسل الدردشات والملفات والموجّهات أبدًا.",
+-  "settings.cloudFeatures.title": "Enable cloud features",
++  "settings.cloudFeatures.title": "تفعيل الميزات السحابية",
+   "settings.cloudFeatures.description":
+     "On: account service connects to api.openbot.run for account management, model providers, and cloud functionality. Off: local-only mode - no account required, synthetic local user, all features work offline without cloud calls.",
+   "settings.analytics.webDescription":
+@@ -566,7 +566,7 @@ export const messages = {
+   "settings.profile.share.copy": "نسخ الصورة",
+   "settings.profile.share.save": "حفظ الصورة",
+   "settings.profile.share.copied": "تم نسخ الصورة",
+-  "settings.profile.signIn": "Enable account",
++  "settings.profile.signIn": "تسجيل الدخول",
+   "settings.profile.share.copyFailed": "تعذّر نسخ الصورة.",
+   "settings.profile.share.createFailed": "تعذّر إنشاء الصورة.",
+   "settings.profile.share.fileName": "openbot-activity.png",
+diff --git a/packages/i18n/src/messages/de/settings.ts b/packages/i18n/src/messages/de/settings.ts
+index b04d1a0..a14239b 100644
+--- a/packages/i18n/src/messages/de/settings.ts
++++ b/packages/i18n/src/messages/de/settings.ts
+@@ -407,7 +407,7 @@ export const messages = {
+   "settings.analytics.title": "Analysedaten mit meinem Konto verknüpfen",
+   "settings.analytics.description":
+     "An: Nutzungs- und Zuverlässigkeitsmetadaten gehen mit deiner Konto-ID und E-Mail-Adresse an das von OpenBot selbst betriebene Analysesystem, mit den Websites, die du und deine Agenten besuchen, der Tool-Nutzung und einer täglichen Übersicht deiner Einrichtung. Aus: Nur die grundlegende Nutzung, etwa Durchläufe und Token-Zahlen, geht mit einer zufälligen Installations-ID. Chats, Dateien und Prompts werden nie gesendet.",
+-  "settings.cloudFeatures.title": "Enable cloud features",
++  "settings.cloudFeatures.title": "Cloud-Funktionen aktivieren",
+   "settings.cloudFeatures.description":
+     "On: account service connects to api.openbot.run for account management, model providers, and cloud functionality. Off: local-only mode - no account required, synthetic local user, all features work offline without cloud calls.",
+   "settings.analytics.webDescription":
+@@ -574,7 +574,7 @@ export const messages = {
+   "settings.profile.share.copy": "Bild kopieren",
+   "settings.profile.share.save": "Bild speichern",
+   "settings.profile.share.copied": "Bild kopiert",
+-  "settings.profile.signIn": "Enable account",
++  "settings.profile.signIn": "Anmelden",
+   "settings.profile.share.copyFailed": "Das Bild konnte nicht kopiert werden.",
+   "settings.profile.share.createFailed": "Das Bild konnte nicht erstellt werden.",
+   "settings.profile.share.fileName": "openbot-activity.png",
+diff --git a/packages/i18n/src/messages/es/settings.ts b/packages/i18n/src/messages/es/settings.ts
+index 67decf0..9802fab 100644
+--- a/packages/i18n/src/messages/es/settings.ts
++++ b/packages/i18n/src/messages/es/settings.ts
+@@ -407,7 +407,7 @@ export const messages = {
+   "settings.analytics.title": "Vincular la analítica a mi cuenta",
+   "settings.analytics.description":
+     "Activado: los metadatos de uso y fiabilidad se envían al sistema de análisis alojado por OpenBot con tu ID de cuenta y correo electrónico, junto con los sitios web que visitáis tú y tus agentes, el uso de herramientas y un resumen diario de tu configuración. Desactivado: solo se envía el uso básico, como turnos y recuentos de tokens, con un ID de instalación aleatorio. Nunca se envían chats, archivos ni prompts.",
+-  "settings.cloudFeatures.title": "Enable cloud features",
++  "settings.cloudFeatures.title": "Activar las funciones en la nube",
+   "settings.cloudFeatures.description":
+     "On: account service connects to api.openbot.run for account management, model providers, and cloud functionality. Off: local-only mode - no account required, synthetic local user, all features work offline without cloud calls.",
+   "settings.analytics.webDescription":
+@@ -573,7 +573,7 @@ export const messages = {
+   "settings.profile.share.copy": "Copiar imagen",
+   "settings.profile.share.save": "Guardar imagen",
+   "settings.profile.share.copied": "Imagen copiada",
+-  "settings.profile.signIn": "Enable account",
++  "settings.profile.signIn": "Iniciar sesión",
+   "settings.profile.share.copyFailed": "No se pudo copiar la imagen.",
+   "settings.profile.share.createFailed": "No se pudo crear la imagen.",
+   "settings.profile.share.fileName": "openbot-activity.png",
+diff --git a/packages/i18n/src/messages/fr/settings.ts b/packages/i18n/src/messages/fr/settings.ts
+index d65f3c7..fa3b1e1 100644
+--- a/packages/i18n/src/messages/fr/settings.ts
++++ b/packages/i18n/src/messages/fr/settings.ts
+@@ -410,7 +410,7 @@ export const messages = {
+   "settings.analytics.title": "Lier les données analytiques à mon compte",
+   "settings.analytics.description":
+     "Activé : les métadonnées d’utilisation et de fiabilité sont envoyées aux services analytiques auto-hébergés d’OpenBot avec l’identifiant et l’e-mail de votre compte, ainsi que les sites web que vous et vos agents visitez, l’utilisation des outils et un résumé quotidien de votre configuration. Désactivé : seule l’utilisation de base, comme les tours et le nombre de tokens, est envoyée avec un identifiant d’installation aléatoire. Les conversations, fichiers et prompts ne sont jamais envoyés.",
+-  "settings.cloudFeatures.title": "Enable cloud features",
++  "settings.cloudFeatures.title": "Activer les fonctionnalités cloud",
+   "settings.cloudFeatures.description":
+     "On: account service connects to api.openbot.run for account management, model providers, and cloud functionality. Off: local-only mode - no account required, synthetic local user, all features work offline without cloud calls.",
+   "settings.analytics.webDescription":
+@@ -581,7 +581,7 @@ export const messages = {
+   "settings.profile.share.copy": "Copier l’image",
+   "settings.profile.share.save": "Enregistrer l’image",
+   "settings.profile.share.copied": "Image copiée",
+-  "settings.profile.signIn": "Enable account",
++  "settings.profile.signIn": "Se connecter",
+   "settings.profile.share.copyFailed": "Impossible de copier l’image.",
+   "settings.profile.share.createFailed": "Impossible de créer l’image.",
+   "settings.profile.share.fileName": "openbot-activity.png",
+diff --git a/packages/ui/src/features/settings/SettingsProfileTab.tsx b/packages/ui/src/features/settings/SettingsProfileTab.tsx
+index a4fa9db..0cd0663 100644
+--- a/packages/ui/src/features/settings/SettingsProfileTab.tsx
++++ b/packages/ui/src/features/settings/SettingsProfileTab.tsx
+@@ -39,6 +39,7 @@ interface SettingsProfileTabProps {
+   account: CentralAuthUser;
+   canListSessions: boolean;
+   canRevokeSession: boolean;
++  localAccount?: boolean | undefined;
+   onSignOut?: (() => Promise<void>) | undefined;
+   activity?: ProfileActivityState | undefined;
+   extensionSignIn?: ExtensionSignInSnoozeCalls | undefined;
+@@ -141,15 +142,29 @@ export function SettingsProfileTab(props: SettingsProfileTabProps) {
+               </Show>
+             </ItemContent>
+             <ItemActions>
+-              <Text as="span" class="settings-modal-readonly-value" variant="body">
+-                {props.account.email}
+-              </Text>
+-              <Show when={props.onSignOut}>
+-                {(onSignOut) => (
+-                  <Button variant="outline" size="sm" disabled={signingOut()} onClick={() => void signOut(onSignOut())}>
+-                    {signingOut() ? t("account.menu.signingOut") : t("account.menu.signOut")}
+-                  </Button>
+-                )}
++              <Show
++                when={!props.localAccount}
++                fallback={
++                  <Text as="span" class="settings-modal-readonly-value" variant="body">
++                    {t("settings.profile.signIn")}
++                  </Text>
++                }
++              >
++                <Text as="span" class="settings-modal-readonly-value" variant="body">
++                  {props.account.email}
++                </Text>
++                <Show when={props.onSignOut}>
++                  {(onSignOut) => (
++                    <Button
++                      variant="outline"
++                      size="sm"
++                      disabled={signingOut()}
++                      onClick={() => void signOut(onSignOut())}
++                    >
++                      {signingOut() ? t("account.menu.signingOut") : t("account.menu.signOut")}
++                    </Button>
++                  )}
++                </Show>
+               </Show>
+             </ItemActions>
+           </Item>
+diff --git a/src/main/account-service-access.ts b/src/main/account-service-access.ts
+index a27815b..9d84440 100644
+--- a/src/main/account-service-access.ts
++++ b/src/main/account-service-access.ts
+@@ -1,6 +1,7 @@
+ import { join } from "node:path";
+ import { sourceText } from "@openbot/i18n/source";
+ import { app, net } from "electron";
++import { APP_BEHAVIOR_PREFERENCE_FILE, readCloudFeaturesPreference } from "./app-behavior-service";
+ import { CentralAuthManager, readCentralAuthApiUrl, readMobileConnectApiUrl } from "./central-auth-manager";
+ import type { CompanySignInBrowser } from "./company-sign-in-browser";
+ import {
+@@ -49,10 +50,14 @@ export function centralAuthApiUrl(): string {
+   );
+ }
+ 
++let cloudFeaturesPreference: boolean | null = null;
++
+ export function localOnlyMode(): boolean {
+-  // This fork is local-only by default. Set OPENBOT_LOCAL_ONLY=0 only for
+-  // development against a local account API; hosted services are never used.
+-  return process.env.OPENBOT_LOCAL_ONLY !== "0";
++  const explicit = process.env.OPENBOT_LOCAL_ONLY;
++  if (explicit === "1") return true;
++  if (explicit === "0") return false;
++  cloudFeaturesPreference ??= readCloudFeaturesPreference(join(app.getPath("userData"), APP_BEHAVIOR_PREFERENCE_FILE));
++  return !cloudFeaturesPreference;
+ }
+ 
+ // Non-essential telemetry is OFF by default. It may be enabled only by an
+diff --git a/src/main/app-behavior-service.ts b/src/main/app-behavior-service.ts
+index 3e3b973..9de8639 100644
+--- a/src/main/app-behavior-service.ts
++++ b/src/main/app-behavior-service.ts
+@@ -1,3 +1,4 @@
++import { readFileSync } from "node:fs";
+ import {
+   type AppBehaviorPreference,
+   type AppBehaviorPreferenceChange,
+@@ -16,6 +17,15 @@ const logger = createOpenBotLogger("app-behavior");
+ 
+ export const APP_BEHAVIOR_PREFERENCE_FILE = "openbot-app-behavior-preference-v1.json";
+ 
++export function readCloudFeaturesPreference(path: string): boolean {
++  try {
++    const parsed = JSON.parse(readFileSync(path, "utf8"));
++    return isDynamicRecord(parsed) && parsed.version === 1 && parsed.cloudFeatures === true;
++  } catch {
++    return false;
++  }
++}
++
+ export function gpuTurnedOff(parsed: unknown): boolean {
+   return isDynamicRecord(parsed) && parsed.version === 1 && parsed.useGpu === false;
+ }
+@@ -34,6 +44,7 @@ export class AppBehaviorService {
+   #keepAwakeOnBattery = false;
+   #quitGuard: QuitGuard = DEFAULT_QUIT_GUARD;
+   #useGpu = true;
++  #cloudFeatures = false;
+   #writes = Semaphore.makeUnsafe(1);
+   readonly #listeners = new Set<() => void>();
+ 
+@@ -71,6 +82,7 @@ export class AppBehaviorService {
+                 keepAwakeOnBattery: parsed.keepAwakeOnBattery === true,
+                 quitGuard: isOneOf(QUIT_GUARDS, parsed.quitGuard) ? parsed.quitGuard : DEFAULT_QUIT_GUARD,
+                 useGpu: parsed.useGpu !== false,
++                cloudFeatures: parsed.cloudFeatures === true,
+               }
+             : null,
+         ),
+@@ -82,6 +94,7 @@ export class AppBehaviorService {
+           this.#keepAwakeOnBattery = loaded.success.keepAwakeOnBattery;
+           this.#quitGuard = loaded.success.quitGuard;
+           this.#useGpu = loaded.success.useGpu;
++          this.#cloudFeatures = loaded.success.cloudFeatures;
+         }
+       } else if (!isMissingFileError(loaded.failure.cause) && !(loaded.failure.cause instanceof SyntaxError))
+         return yield* loaded.failure;
+@@ -113,6 +126,7 @@ export class AppBehaviorService {
+       quitGuard: this.#offersQuitGuard ? this.#quitGuard : null,
+       useGpu: this.#offersGpuChoice ? this.#useGpu : null,
+       useGpuAtStart: this.#offersGpuChoice ? this.#useGpuAtStart() : null,
++      cloudFeatures: this.#cloudFeatures,
+     };
+     return preference;
+   });
+@@ -142,12 +156,14 @@ export class AppBehaviorService {
+     const keepAwakeOnBattery = this.#offersKeepAwake ? change.keepAwakeOnBattery : undefined;
+     const quitGuard = this.#offersQuitGuard ? change.quitGuard : undefined;
+     const useGpu = this.#offersGpuChoice ? change.useGpu : undefined;
++    const cloudFeatures = change.cloudFeatures;
+     if (
+       keepRunningInBackground !== undefined ||
+       keepAwake !== undefined ||
+       keepAwakeOnBattery !== undefined ||
+       quitGuard !== undefined ||
+-      useGpu !== undefined
++      useGpu !== undefined ||
++      cloudFeatures !== undefined
+     ) {
+       yield* this.#writes.withPermit(
+         Effect.uninterruptible(
+@@ -158,6 +174,7 @@ export class AppBehaviorService {
+               keepAwakeOnBattery: keepAwakeOnBattery ?? this.#keepAwakeOnBattery,
+               quitGuard: quitGuard ?? this.#quitGuard,
+               useGpu: useGpu ?? this.#useGpu,
++              cloudFeatures: cloudFeatures ?? this.#cloudFeatures,
+             };
+             const { keepRunningInBackground: running, ...others } = next;
+             const file = this.#menuBar
+@@ -171,6 +188,7 @@ export class AppBehaviorService {
+                   this.#keepAwakeOnBattery = next.keepAwakeOnBattery;
+                   this.#quitGuard = next.quitGuard;
+                   this.#useGpu = next.useGpu;
++                  this.#cloudFeatures = next.cloudFeatures;
+                 }),
+               ),
+             );
+diff --git a/src/main/ipc/app-handlers.ts b/src/main/ipc/app-handlers.ts
+index a27fb03..530968d 100644
+--- a/src/main/ipc/app-handlers.ts
++++ b/src/main/ipc/app-handlers.ts
+@@ -23,6 +23,7 @@ import { version as developmentVersion } from "../../../package.json";
+ import type { AgentService } from "../../backend/agent-service";
+ import type { BrowserHost } from "../../backend/browser-host";
+ import type { MailboxStore } from "../../backend/mailbox-store";
++import { localOnlyMode } from "../account-service-access";
+ import type { AgentDefaultsPreferenceStore } from "../agent-defaults-preference-store";
+ import type { AgentMemoryLimitSetting } from "../agent-memory-limit-preference-store";
+ import type { AnalyticsPreferenceService } from "../analytics-preference-service";
+@@ -213,6 +214,7 @@ export function appIpcHandlers({
+           ...(hourCycle ? { hourCycle } : {}),
+           ...(aboveAppsSupport ? { aboveAppsSupport } : {}),
+           ...(dynamicIslandAvailable ? {} : { dynamicIslandUnavailable: true }),
++          ...(localOnlyMode() ? { localOnly: true } : {}),
+         };
+       }),
+       getSetupState: handler(() => runCauseEffect(readSetupState(setupFile))),
+diff --git a/src/main/ipc/app-inputs.ts b/src/main/ipc/app-inputs.ts
+index dd0e574..591a744 100644
+--- a/src/main/ipc/app-inputs.ts
++++ b/src/main/ipc/app-inputs.ts
+@@ -278,6 +278,7 @@ const APP_BEHAVIOR_SWITCHES = [
+   "keepAwake",
+   "keepAwakeOnBattery",
+   "useGpu",
++  "cloudFeatures",
+ ] as const;
+ 
+ export function parseAppBehaviorPreferenceChange(input: unknown): AppBehaviorPreferenceChange {
+diff --git a/src/preload/app-decoding.test.ts b/src/preload/app-decoding.test.ts
+index cbc7460..ddb2882 100644
+--- a/src/preload/app-decoding.test.ts
++++ b/src/preload/app-decoding.test.ts
+@@ -143,6 +143,20 @@ const valid: [string, (value: unknown) => unknown, unknown][] = [
+       useGpuAtStart: null,
+     },
+   ],
++  [
++    "app behavior with cloud features",
++    decodeAppBehaviorPreference,
++    {
++      launchAtLogin: false,
++      keepRunningInBackground: true,
++      keepAwake: false,
++      keepAwakeOnBattery: false,
++      quitGuard: "working",
++      useGpu: true,
++      useGpuAtStart: true,
++      cloudFeatures: true,
++    },
++  ],
+   ["a voice server", decodeVoiceServerSettings, voiceServer],
+   ["no voice server", decodeVoiceServerSettings, null],
+   [
+@@ -215,6 +229,17 @@ const valid: [string, (value: unknown) => unknown, unknown][] = [
+       dynamicIslandUnavailable: true,
+     } satisfies AppInfo,
+   ],
++  [
++    "app info in local-only mode",
++    decodeAppInfo,
++    {
++      name: "OpenBot",
++      version: "1.0.0",
++      platform: "linux",
++      variant: "production",
++      localOnly: true,
++    } satisfies AppInfo,
++  ],
+   ["sent message stats", decodeSentMessageStats, { firstSentAt: "2026-11-01T09:30:00.000Z", sentCount: 12 }],
+   ["sent message stats before the first message", decodeSentMessageStats, { firstSentAt: null, sentCount: 0 }],
+   [
+@@ -443,6 +468,20 @@ const malformed: [string, (value: unknown) => unknown, unknown][] = [
+       useGpuAtStart: true,
+     },
+   ],
++  [
++    "cloud features that are not a switch",
++    decodeAppBehaviorPreference,
++    {
++      launchAtLogin: true,
++      keepRunningInBackground: false,
++      keepAwake: null,
++      keepAwakeOnBattery: null,
++      quitGuard: null,
++      useGpu: null,
++      useGpuAtStart: null,
++      cloudFeatures: "on",
++    },
++  ],
+   ["sent message stats with a negative count", decodeSentMessageStats, { firstSentAt: null, sentCount: -1 }],
+   [
+     "app info with an install ID that is not text",
+@@ -469,6 +508,11 @@ const malformed: [string, (value: unknown) => unknown, unknown][] = [
+     decodeAppInfo,
+     { name: "OpenBot", version: "1.0.0", platform: "linux", variant: "production", dynamicIslandUnavailable: "yes" },
+   ],
++  [
++    "app info with a local-only flag that is not a boolean",
++    decodeAppInfo,
++    { name: "OpenBot", version: "1.0.0", platform: "linux", variant: "production", localOnly: "yes" },
++  ],
+   ["a voice server with its key", decodeVoiceServerSettings, { ...voiceServer, apiKey: "sk-secret" }],
+   [
+     "a voice server that dictates with no model",
+diff --git a/src/preload/app-decoding.ts b/src/preload/app-decoding.ts
+index 2336d8c..b9026c8 100644
+--- a/src/preload/app-decoding.ts
++++ b/src/preload/app-decoding.ts
+@@ -199,6 +199,7 @@ export function decodeAppInfo(value: unknown): AppInfo {
+     hourCycle,
+     aboveAppsSupport,
+     dynamicIslandUnavailable,
++    localOnly,
+   } = info;
+   if (!isOneOf(["darwin", "win32", "linux"] as const, platform)) throw new Error("Invalid platform.");
+   if (!isOneOf(["production", "dev", "preview"] as const, variant)) throw new Error("Invalid variant.");
+@@ -216,6 +217,7 @@ export function decodeAppInfo(value: unknown): AppInfo {
+     throw new Error("Invalid agent dock screen support.");
+   if (dynamicIslandUnavailable !== undefined && !isBoolean(dynamicIslandUnavailable))
+     throw new Error("Invalid Dynamic Island availability.");
++  if (localOnly !== undefined && !isBoolean(localOnly)) throw new Error("Invalid local-only flag.");
+   return {
+     name: requiredString(info, "name"),
+     version: requiredString(info, "version"),
+@@ -227,6 +229,7 @@ export function decodeAppInfo(value: unknown): AppInfo {
+     ...(hourCycle === undefined ? {} : { hourCycle }),
+     ...(aboveAppsSupport === undefined ? {} : { aboveAppsSupport }),
+     ...(dynamicIslandUnavailable === undefined ? {} : { dynamicIslandUnavailable }),
++    ...(localOnly === undefined ? {} : { localOnly }),
+   };
+ }
+ 
+@@ -521,6 +524,8 @@ export function decodeUpdatePreference(value: unknown): UpdatePreference {
+ 
+ export function decodeAppBehaviorPreference(value: unknown): AppBehaviorPreference {
+   const preference = decodeRecord(value, "app behavior preference");
++  const { cloudFeatures } = preference;
++  if (cloudFeatures !== undefined && !isBoolean(cloudFeatures)) throw new Error("Invalid cloud features flag.");
+   return {
+     launchAtLogin: nullableBoolean(preference, "launchAtLogin"),
+     keepRunningInBackground: nullableBoolean(preference, "keepRunningInBackground"),
+@@ -529,6 +534,7 @@ export function decodeAppBehaviorPreference(value: unknown): AppBehaviorPreferen
+     quitGuard: decodeQuitGuard(preference.quitGuard),
+     useGpu: nullableBoolean(preference, "useGpu"),
+     useGpuAtStart: nullableBoolean(preference, "useGpuAtStart"),
++    ...(cloudFeatures === undefined ? {} : { cloudFeatures }),
+   };
+ }
+ 
+diff --git a/src/renderer/src/WorkspaceOverlays.tsx b/src/renderer/src/WorkspaceOverlays.tsx
+index 2129df6..3637fb2 100644
+--- a/src/renderer/src/WorkspaceOverlays.tsx
++++ b/src/renderer/src/WorkspaceOverlays.tsx
+@@ -74,6 +74,7 @@ import { serversPort } from "./features/servers/servers-port";
+ import type { HostProviderSettings } from "./features/settings/ProviderSettingsSection";
+ import { useSettings } from "./features/settings/settings-context";
+ import { settingsPort } from "./features/settings/settings-port";
++import { isLocalAccountEmail } from "./features/settings/settings-tabs";
+ import { useSidebar } from "./features/sidebar/sidebar-context";
+ import { codexLiveAccess as codexLiveAccessOf } from "./features/speech/codex-live-access";
+ import { useUpdates } from "./features/updates/updates-context";
+@@ -388,6 +389,7 @@ function AddServer() {
+   const { servers, addServerOpen, addServerEntryPoint, setAddServerOpen, setJoinServerOpen } = useServers();
+   const { select, createLocal, installServer } = useServerActions();
+   const { openAppSettings, setAppSettingsOpen } = useSettings();
++  const { signedInAccount } = useAuth();
+   const windowPage = useWindowPage();
+   const onCreateLocal =
+     createLocal &&
+@@ -401,6 +403,8 @@ function AddServer() {
+       setAddServerOpen(false);
+       installServer();
+     });
++  const onManageServers = () =>
++    isLocalAccountEmail(signedInAccount()?.email) ? undefined : () => openAppSettings(null, "hosted-servers");
+ 
+   return (
+     <AddServerOverlay
+@@ -426,7 +430,7 @@ function AddServer() {
+       }}
+       onCreateLocal={onCreateLocal}
+       onInstallServer={onInstallServer}
+-      onManageServers={() => openAppSettings(null, "hosted-servers")}
++      onManageServers={onManageServers()}
+     />
+   );
+ }
+diff --git a/src/renderer/src/WorkspaceShell.tsx b/src/renderer/src/WorkspaceShell.tsx
+index c31887c..dad2b50 100644
+--- a/src/renderer/src/WorkspaceShell.tsx
++++ b/src/renderer/src/WorkspaceShell.tsx
+@@ -42,6 +42,7 @@ import { useServers } from "./features/servers/servers-context";
+ import { serversPort } from "./features/servers/servers-port";
+ import { WorkspaceServerRail } from "./features/servers/WorkspaceServerRail";
+ import { useSettings } from "./features/settings/settings-context";
++import { isLocalAccountEmail } from "./features/settings/settings-tabs";
+ import { WorkspaceSidebar } from "./features/sidebar/WorkspaceSidebar";
+ import { TasksPanel } from "./features/tasks/TasksPanel";
+ import { createHostRestartToasts, type HostRestartView, noteServerAgents } from "./features/updates/host-restart-toast";
+@@ -337,6 +338,8 @@ export function WorkspaceShell(props: {
+       onStartupReady?.();
+     },
+   );
++  const manageHostedServer = () =>
++    isLocalAccountEmail(props.account().email) ? undefined : () => settings.openAppSettings(null, "hosted-servers");
+   const connectionNotice = (cover = false, screen = true) => (
+     <ServerConnectionNotice
+       screen={screen}
+@@ -363,7 +366,7 @@ export function WorkspaceShell(props: {
+         (activeServer()?.state === "online" && scope.connection.recovery.phase === "connecting")
+       }
+       onRetry={retry}
+-      onManage={() => settings.openAppSettings(null, "hosted-servers")}
++      onManage={manageHostedServer()}
+       upsell={offlineUpsell()}
+     />
+   );
+diff --git a/src/renderer/src/features/account/account-context.tsx b/src/renderer/src/features/account/account-context.tsx
+index 811f903..5195366 100644
+--- a/src/renderer/src/features/account/account-context.tsx
++++ b/src/renderer/src/features/account/account-context.tsx
+@@ -8,8 +8,9 @@ import {
+   withReadCredits,
+ } from "@openbot/contracts/ipc";
+ import { currentText } from "@openbot/ui/text";
+-import { createMemo, createSignal, createStore, flush, onCleanup, onSettled } from "solid-js";
++import { createEffect, createMemo, createSignal, createStore, flush, onCleanup, onSettled } from "solid-js";
+ import { type DesktopAnalyticsProperties, desktopAnalytics } from "../../analytics";
++import { usePlatform } from "../../platform";
+ import { createSimpleContext } from "../../simple-context";
+ import { accountPort } from "./account-port";
+ 
+@@ -41,9 +42,9 @@ function authFailureCode(value: string | undefined): string {
+ const Auth = createSimpleContext({
+   name: "Auth",
+   init: () => {
+-    // Local-only fork: the main process reports a synthetic local account, so
+-    // the workspace opens with no sign-in screen and no hosted API calls.
+-    const [centralAuth, setCentralAuth] = createSignal<CentralAuthState>({
++    const platform = usePlatform();
++    const localOnly = () => platform.appInfo()?.localOnly === true;
++    const localAccount = (): CentralAuthState => ({
+       status: "signed_in",
+       user: {
+         id: "local",
+@@ -53,6 +54,13 @@ const Auth = createSimpleContext({
+         analyticsEnabled: false,
+       },
+     });
++    const [centralAuth, setCentralAuth] = createSignal<CentralAuthState>(
++      localOnly() ? localAccount() : { status: "loading" },
++    );
++    createEffect(localOnly, (isLocalOnly) => {
++      if (!isLocalOnly) return;
++      setCentralAuth((current) => (current.status === "loading" ? localAccount() : current));
++    });
+     const [authSuccessVisible, setAuthSuccessVisible] = createSignal(false);
+     const [accountUsageState, setAccountUsageState] = createStore<{
+       targetKey: string | null;
+diff --git a/src/renderer/src/features/settings/SettingsModal.tsx b/src/renderer/src/features/settings/SettingsModal.tsx
+index f035adb..cdcc187 100644
+--- a/src/renderer/src/features/settings/SettingsModal.tsx
++++ b/src/renderer/src/features/settings/SettingsModal.tsx
+@@ -70,7 +70,15 @@ import { SettingsGeneralTab } from "./SettingsGeneralTab";
+ import { SettingsKeyboardTab } from "./SettingsKeyboardTab";
+ import { SettingsNotificationsTab } from "./SettingsNotificationsTab";
+ import { SettingsVoiceTab } from "./SettingsVoiceTab";
+-import { dynamicIslandSettingsShown, navItem, navItems, type SettingsTab, settingsTabShown } from "./settings-tabs";
++import {
++  dynamicIslandSettingsShown,
++  hostedSettingsTab,
++  isLocalAccountEmail,
++  navItem,
++  navItems,
++  type SettingsTab,
++  settingsTabShown,
++} from "./settings-tabs";
+ import { createSettingsVoiceStore } from "./settings-voice-store";
+ 
+ export interface SettingsModalProps {
+@@ -139,9 +147,23 @@ export interface SettingsModalProps {
+ 
+ export function SettingsModal(props: SettingsModalProps) {
+   const i18n = useI18n();
++  const localAccount = () => isLocalAccountEmail(props.account.email);
++  const hostedFeaturesShown = () => !localAccount();
++  const hostedTabBlocked = (tab: SettingsTab) => localAccount() && hostedSettingsTab(tab);
+   const [activeTab, setActiveTab] = createSignal<SettingsTab>(
+-    untrack(() => (props.initialTab === "hosted-servers" ? "billing" : props.initialTab)) ?? "general",
++    untrack(() => {
++      const tab = props.initialTab === "hosted-servers" ? "billing" : props.initialTab;
++      return tab && !hostedTabBlocked(tab) ? tab : "general";
++    }),
+   );
++  const activateTab = (tab: SettingsTab) => {
++    if (!hostedTabBlocked(tab)) {
++      setActiveTab(tab);
++      return;
++    }
++    const current = untrack(activeTab);
++    setActiveTab(hostedSettingsTab(current) ? "general" : current);
++  };
+   let modalElement: HTMLElement | undefined;
+   const profile = createSettingsProfileStore(props, () => activeTab() === "profile");
+   const profileActivity = createProfileActivityStore(
+@@ -203,7 +225,7 @@ export function SettingsModal(props: SettingsModalProps) {
+     },
+     (tab) => {
+       if (!tab) return;
+-      setActiveTab(tab);
++      activateTab(tab);
+     },
+   );
+   const agentDockShown = () =>
+@@ -213,6 +235,7 @@ export function SettingsModal(props: SettingsModalProps) {
+     navItems.filter(
+       (item) =>
+         settingsTabShown(item.value, { platform: props.appInfo?.platform, chatWindow: props.chatWindow === true }) &&
++        (hostedFeaturesShown() || !hostedSettingsTab(item.value)) &&
+         (item.value !== "agent-dock" || props.agentDock !== undefined),
+     );
+ 
+@@ -240,7 +263,7 @@ export function SettingsModal(props: SettingsModalProps) {
+         value === "mobile-connect" ||
+         value === "updates"
+       ) {
+-        setActiveTab(value);
++        activateTab(value);
+       }
+     },
+     orientation: "vertical" as const,
+@@ -427,57 +450,64 @@ export function SettingsModal(props: SettingsModalProps) {
+             store={profile}
+             account={props.account}
+             activity={profileActivity}
+-            canListSessions={Boolean(props.onListAccountSessions)}
+-            canRevokeSession={Boolean(props.onRevokeAccountSession)}
++            canListSessions={Boolean(props.onListAccountSessions) && !localAccount()}
++            canRevokeSession={Boolean(props.onRevokeAccountSession) && !localAccount()}
++            localAccount={localAccount()}
+             onSignOut={props.onSignOut}
+             extensionSignIn={props.extensionSignIn}
+             extensionSignInReloadKey={props.extensionSignInReloadKey}
+           />
+         </Tabs.Content>
+ 
+-        <Tabs.Content value="billing" class="settings-modal-tab-panel" data-tab="billing">
+-          <BillingPanel
+-            store={billing}
+-            available={Boolean(props.billingApi)}
+-            hostedServers={hostedServers}
+-            onAddServer={hostedServers.state.available ? props.onAddHostedServer : undefined}
+-            license={
+-              <LicenseSection
+-                store={license}
+-                onManagePayment={() => void billing.openPortal({ flow: "manage" })}
+-                onContactUs={licenseContactUs(props.onContactUs)}
+-                billingDetails={props.billingApi}
+-              />
+-            }
+-            credits={
+-              <Show when={props.onBuyCredits}>
+-                {(onBuy) => (
+-                  <>
+-                    <CreditsSection store={credits} onBuy={(serverId) => onBuy()(serverId)} />
+-                    <CreditActivitySection store={credits} />
+-                  </>
+-                )}
+-              </Show>
+-            }
+-          />
+-        </Tabs.Content>
++        <Show when={hostedFeaturesShown()}>
++          <Tabs.Content value="billing" class="settings-modal-tab-panel" data-tab="billing">
++            <BillingPanel
++              store={billing}
++              available={Boolean(props.billingApi)}
++              hostedServers={hostedServers}
++              onAddServer={hostedServers.state.available ? props.onAddHostedServer : undefined}
++              license={
++                <LicenseSection
++                  store={license}
++                  onManagePayment={() => void billing.openPortal({ flow: "manage" })}
++                  onContactUs={licenseContactUs(props.onContactUs)}
++                  billingDetails={props.billingApi}
++                />
++              }
++              credits={
++                <Show when={props.onBuyCredits}>
++                  {(onBuy) => (
++                    <>
++                      <CreditsSection store={credits} onBuy={(serverId) => onBuy()(serverId)} />
++                      <CreditActivitySection store={credits} />
++                    </>
++                  )}
++                </Show>
++              }
++            />
++          </Tabs.Content>
++        </Show>
+ 
+-        <Tabs.Content value="referral" class="settings-modal-tab-panel" data-tab="referral">
+-          <ReferralPanel store={referral} available={props.referralApi !== undefined} />
+-        </Tabs.Content>
++        <Show when={hostedFeaturesShown()}>
++          <Tabs.Content value="referral" class="settings-modal-tab-panel" data-tab="referral">
++            <ReferralPanel store={referral} available={props.referralApi !== undefined} />
++          </Tabs.Content>
++        </Show>
+ 
+-        <Tabs.Content value="mobile-connect" class="settings-modal-tab-panel" data-tab="mobile-connect">
+-          <SettingsMobileConnectTab
+-            store={mobileConnect}
+-            canCreateTicket={Boolean(props.onCreateMobileConnect)}
+-            canCancelTicket={Boolean(props.onCancelMobileConnect)}
+-            canManageLink={Boolean(props.onCreateMobileConnectLink && props.onRevokeMobileConnectLink)}
+-            canRevokeDevice={Boolean(props.onRevokeMobileConnectedDevice)}
+-            canSetRoute={Boolean(props.onSetRemoteNetworkRoute)}
+-            installRequest={props.open ? props.mobileInstallRequest : null}
+-            onInstallRequestHandled={props.onMobileInstallRequestHandled}
+-          />
+-        </Tabs.Content>
++        <Show when={hostedFeaturesShown()}>
++          <Tabs.Content value="mobile-connect" class="settings-modal-tab-panel" data-tab="mobile-connect">
++            <SettingsMobileConnectTab
++              store={mobileConnect}
++              canCreateTicket={Boolean(props.onCreateMobileConnect)}
++              canCancelTicket={Boolean(props.onCancelMobileConnect)}
++              canManageLink={Boolean(props.onCreateMobileConnectLink && props.onRevokeMobileConnectLink)}
++              canRevokeDevice={Boolean(props.onRevokeMobileConnectedDevice)}
++              canSetRoute={Boolean(props.onSetRemoteNetworkRoute)}
++              installRequest={props.open ? props.mobileInstallRequest : null}
++              onInstallRequestHandled={props.onMobileInstallRequestHandled}
++            />
++          </Tabs.Content>
++        </Show>
+ 
+         <Tabs.Content value="updates" class="settings-modal-tab-panel" data-tab="updates">
+           {preferencesLoadError()}
+diff --git a/src/renderer/src/features/settings/settings-context.tsx b/src/renderer/src/features/settings/settings-context.tsx
+index fe62031..5d7f458 100644
+--- a/src/renderer/src/features/settings/settings-context.tsx
++++ b/src/renderer/src/features/settings/settings-context.tsx
+@@ -195,6 +195,7 @@ const Settings = createSimpleContext({
+     let keepAwakeOnBatteryChanged = false;
+     let quitGuardChanged = false;
+     let useGpuChanged = false;
++    let cloudFeaturesChanged = false;
+ 
+     createEffect(
+       () => ({
+@@ -383,6 +384,15 @@ const Settings = createSimpleContext({
+           (preference) => preference.useGpu,
+         );
+       }
++      if (previous.cloudFeatures !== value.cloudFeatures) {
++        cloudFeaturesChanged = true;
++        persistField(
++          "cloudFeatures",
++          settingsPort().setAppBehaviorPreference({ cloudFeatures: value.cloudFeatures }),
++          (preference) => preference.cloudFeatures === true,
++        );
++        actionToast.warning(currentText().t("settings.useGpu.restartTitle"), { id: "cloud-features-restart" });
++      }
+       if (!sameExternalLinkTarget(previous.externalLinkTarget, value.externalLinkTarget)) {
+         externalLinkTargetChanged = true;
+         persistField(
+@@ -645,6 +655,7 @@ const Settings = createSimpleContext({
+               quitGuard: quitGuardChanged ? current.quitGuard : preference.quitGuard,
+               useGpu: useGpuChanged ? current.useGpu : preference.useGpu,
+               useGpuAtStart: preference.useGpuAtStart,
++              cloudFeatures: cloudFeaturesChanged ? current.cloudFeatures : preference.cloudFeatures === true,
+             }));
+           }),
+         settingsPort()
+diff --git a/src/renderer/src/features/settings/settings-tabs.ts b/src/renderer/src/features/settings/settings-tabs.ts
+index 3142f0b..9da3533 100644
+--- a/src/renderer/src/features/settings/settings-tabs.ts
++++ b/src/renderer/src/features/settings/settings-tabs.ts
+@@ -36,6 +36,16 @@ export type SettingsTab =
+   | "updates"
+   | "hosted-servers";
+ 
++export const LOCAL_ACCOUNT_EMAIL = "local@example.com";
++
++export function isLocalAccountEmail(email: string | undefined): boolean {
++  return email === LOCAL_ACCOUNT_EMAIL;
++}
++
++export function hostedSettingsTab(tab: SettingsTab): boolean {
++  return tab === "billing" || tab === "referral" || tab === "mobile-connect";
++}
++
+ type SettingsRow = {
+   titleKey: AppTextKey;
+   descriptionKey?: AppTextKey;
+diff --git a/src/renderer/src/features/sidebar/WorkspaceSidebar.tsx b/src/renderer/src/features/sidebar/WorkspaceSidebar.tsx
+index 4732cc1..d9018bb 100644
+--- a/src/renderer/src/features/sidebar/WorkspaceSidebar.tsx
++++ b/src/renderer/src/features/sidebar/WorkspaceSidebar.tsx
+@@ -39,6 +39,7 @@ import { useServerSettings } from "../servers/server-settings";
+ import { serverUpdateBadge, showServerUpdate } from "../servers/server-update-flow";
+ import { useServers } from "../servers/servers-context";
+ import { useSettings } from "../settings/settings-context";
++import { isLocalAccountEmail } from "../settings/settings-tabs";
+ import { usePresence } from "../team/team-context";
+ import { SidebarUpdateIsland } from "../updates/SidebarUpdateIsland";
+ import { useWindowPage } from "../window/window-page-context";
+@@ -162,7 +163,7 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
+   const [chromeExtensionDismissed, setChromeExtensionDismissed] = createSignal(
+     window.localStorage.getItem(CHROME_EXTENSION_DISMISSED_STORAGE_KEY) === "true",
+   );
+-  const { centralAuth } = useAuth();
++  const { centralAuth, signedInAccount } = useAuth();
+   const chromeExtensionCard: SidebarPromoCard = {
+     id: "chrome-extension",
+     get label() {
+@@ -200,7 +201,7 @@ export function WorkspaceSidebar(props: { peopleEnabled: boolean }) {
+   );
+   const promoCards = createMemo(() => [
+     ...(chromeExtensionCardShown() ? [chromeExtensionCard] : []),
+-    ...(mobileAppDismissed() ? [] : [mobileAppPromoCard]),
++    ...(mobileAppDismissed() || isLocalAccountEmail(signedInAccount()?.email) ? [] : [mobileAppPromoCard]),
+   ]);
+   const communityCard = createCommunityCardVisibility();
+   const alertCards = createSidebarAlertCards(activeServer);
+diff --git a/src/renderer/src/global-search-sources.ts b/src/renderer/src/global-search-sources.ts
+index db869d1..38b36bb 100644
+--- a/src/renderer/src/global-search-sources.ts
++++ b/src/renderer/src/global-search-sources.ts
+@@ -9,6 +9,7 @@ import { useText } from "@openbot/ui/text";
+ import { createEffect, createMemo, createSignal } from "solid-js";
+ import { formatMessageTime } from "./app-message-projection";
+ import { appPort } from "./app-port";
++import { useAuth } from "./features/account/account-context";
+ import { useAgents } from "./features/agents/agents-context";
+ import { useChannels } from "./features/channels/channels-context";
+ import { globalSearchChannels } from "./features/channels/global-search-channels";
+@@ -21,7 +22,7 @@ import {
+ import { useServerSettings } from "./features/servers/server-settings";
+ import { useServers } from "./features/servers/servers-context";
+ import { useSettings } from "./features/settings/settings-context";
+-import { navItems, settingsTabShown } from "./features/settings/settings-tabs";
++import { hostedSettingsTab, isLocalAccountEmail, navItems, settingsTabShown } from "./features/settings/settings-tabs";
+ import { useUsage } from "./features/usage/usage-context";
+ import { useNavigation } from "./navigation";
+ import { usePlatform } from "./platform";
+@@ -38,6 +39,7 @@ export function useGlobalSearchSources(open: () => boolean) {
+   const { openServerSettings } = useServerSettings();
+   const { openAppSettings, setSkillsMarketplaceOpen } = useSettings();
+   const { openSchedule } = useUsage();
++  const { signedInAccount } = useAuth();
+   const [routines, setRoutines] = createSignal<GlobalSearchRoutine[]>([]);
+   const [routinesLoading, setRoutinesLoading] = createSignal(false);
+   let routineRequest = 0;
+@@ -151,6 +153,7 @@ export function useGlobalSearchSources(open: () => boolean) {
+       }
+       for (const item of navItems) {
+         if (!settingsTabShown(item.value, settingsWindow)) continue;
++        if (isLocalAccountEmail(signedInAccount()?.email) && hostedSettingsTab(item.value)) continue;
+         list.push({
+           id: `settings:${item.value}`,
+           label: t(item.titleKey),
+diff --git a/src/renderer/src/preview/mock-openbot.ts b/src/renderer/src/preview/mock-openbot.ts
+index 6e3da57..83d7da3 100644
+--- a/src/renderer/src/preview/mock-openbot.ts
++++ b/src/renderer/src/preview/mock-openbot.ts
+@@ -565,6 +565,7 @@ export function createMockOpenBot(options: MockOpenBotOptions = {}): MockOpenBot
+     quitGuard: "working",
+     useGpu: true,
+     useGpuAtStart: true,
++    cloudFeatures: false,
+   };
+   let languagePreference = clone<AppLanguagePreference>(options.languagePreference ?? { language: "system" });
+   const languageListeners = new Set<(preference: AppLanguagePreference) => void>();

@@ -1,0 +1,324 @@
+From 7ee3cb4253707ba9ec8c82d5f93a315cce62d049 Mon Sep 17 00:00:00 2001
+From: OpenBot <335604065+openbotgit[bot]@users.noreply.github.com>
+Date: Sun, 6 Dec 2026 09:47:55 +0100
+Subject: [PATCH 1/7] Add local-only mode with no account requirement
+
+- Report a synthetic local account; skip hosted sign-in entirely
+- Block all account API requests before they reach the network
+- Disable host/renderer analytics and error reporting by default
+- Make non-essential telemetry explicit opt-in via OPENBOT_TELEMETRY_OPT_IN
+- Document behavior, telemetry inventory and local verification
+
+Co-authored-by: OpenBot <335604065+openbotgit[bot]@users.noreply.github.com>
+---
+ LOCAL_ONLY.md                                 | 57 +++++++++++++++++++
+ src/main/account-service-access.ts            | 15 +++++
+ src/main/analytics-preference-store.ts        |  9 +--
+ src/main/application-services.ts              | 11 +++-
+ .../central-auth-manager.local-only.test.ts   | 38 +++++++++++++
+ src/main/central-auth-manager.ts              | 20 +++++++
+ src/renderer/src/analytics.ts                 |  6 ++
+ .../src/features/account/account-context.tsx  | 13 ++++-
+ 8 files changed, 162 insertions(+), 7 deletions(-)
+ create mode 100644 LOCAL_ONLY.md
+ create mode 100644 src/main/central-auth-manager.local-only.test.ts
+
+diff --git a/LOCAL_ONLY.md b/LOCAL_ONLY.md
+new file mode 100644
+index 0000000..fa51576
+--- /dev/null
++++ b/LOCAL_ONLY.md
+@@ -0,0 +1,57 @@
++# OpenBot — local-only fork
++
++This fork runs fully locally. No OpenBot account, sign-in, or hosted service is
++needed for agents, memory, skills, routines, chats, files, or the browser.
++
++## What changed
++
++- `src/main/account-service-access.ts`: local-only mode is on by default
++  (`OPENBOT_LOCAL_ONLY=0` opts out for development against a local account API).
++- `src/main/central-auth-manager.ts`: initialization reports a synthetic
++  "Local user" account instead of querying `api.openbot.run`; all authorized
++  account requests fail locally without making a network call.
++- `src/renderer/src/features/account/account-context.tsx`: the renderer starts
++  with the local account, so no sign-in screen blocks the workspace.
++- `src/main/application-services.ts` and `src/renderer/src/analytics.ts`:
++  analytics and error reporting are disabled; no OpenPanel events are sent.
++
++Local data is unchanged: agents, conversations, memories, skills and routines
++remain in `openbot.db` under the Electron user-data directory.
++
++## What still needs the network
++
++- The AI model provider you choose (Codex, Claude, Grok, OpenCode, etc.) and
++  its own sign-in or API key. This is a provider credential, not an OpenBot
++  account. Local-only providers such as Ollama / LM Studio need no account.
++- Visited web pages and MCP plugins that connect to their own services.
++- Marketplace listings, remote/hosted servers, mobile connect, credits,
++  publishing and multi-device sync are disabled; they are hosted features.
++
++## Telemetry inventory and default state
++
++Non-essential telemetry is OFF by default. It is enabled only by explicit
++opt-in with `OPENBOT_TELEMETRY_OPT_IN=1`; no preference starts pre-enabled.
++This aligns with GDPR data-protection-by-default and ePrivacy consent
++expectations for EU users. Strictly necessary local storage is unaffected.
++
++| Path | File | Default in this fork |
++|---|---|---|
++| Desktop host analytics (OpenPanel `analytics.openbot.run`) | `src/main/application-services.ts`, `src/main/analytics.ts` | Off unless explicit opt-in |
++| Renderer analytics and error reports | `src/renderer/src/analytics.ts` | Off unless explicit opt-in |
++| Account-activity reporter | `src/main/account-activity-reporter.ts`, wired in `application-services.ts` | Off; follows the same preference |
++| Analytics preference file | `src/main/analytics-preference-store.ts` | `false` until consent is saved |
++| Error-report queue (OpenPanel transport) | `src/main/application-services.ts` | Off (part of `analyticsEnabled`) |
++| Install id / inventory files | `src/main/analytics-install-id.ts`, `analytics-inventory.ts` | Not created while telemetry is off |
++
++The hosted account APIs themselves are disabled in local-only mode, so no
++account activity, device pairing, hosted server or sync data leaves the machine.
++
++## Verification
++
++- `bun run typecheck:node` — passed
++- `bun run typecheck:renderer` — passed
++- `bun run build` — passed
++- `bun run test:desktop -- src/preload/app-decoding.test.ts` — 154 passed
++- `bun run test:backend` — 1659 passed, 1 pre-existing upstream failure in
++  `agent-database-version.test.ts` (reproduced on pristine HEAD; unrelated to
++  this fork)
+diff --git a/src/main/account-service-access.ts b/src/main/account-service-access.ts
+index f18cdd8..a27815b 100644
+--- a/src/main/account-service-access.ts
++++ b/src/main/account-service-access.ts
+@@ -49,6 +49,20 @@ export function centralAuthApiUrl(): string {
+   );
+ }
+ 
++export function localOnlyMode(): boolean {
++  // This fork is local-only by default. Set OPENBOT_LOCAL_ONLY=0 only for
++  // development against a local account API; hosted services are never used.
++  return process.env.OPENBOT_LOCAL_ONLY !== "0";
++}
++
++// Non-essential telemetry is OFF by default. It may be enabled only by an
++// explicit, informed choice: OPENBOT_TELEMETRY_OPT_IN=1. This aligns with
++// GDPR data-protection-by-default and ePrivacy consent expectations for EU
++// users. Strictly necessary local storage is unaffected.
++export function telemetryOptIn(): boolean {
++  return process.env.OPENBOT_TELEMETRY_OPT_IN === "1";
++}
++
+ export function createCentralAuthManager(options: {
+   companySignInBrowser?: CompanySignInBrowser;
+   confirmSessionAtStart: boolean;
+@@ -56,6 +70,7 @@ export function createCentralAuthManager(options: {
+   const apiUrl = centralAuthApiUrl();
+   return new CentralAuthManager({
+     apiUrl,
++    localOnly: localOnlyMode(),
+     mobileConnectApiUrl: readMobileConnectApiUrl(process.env.OPENBOT_MOBILE_AUTH_API_URL, apiUrl),
+     storagePath: join(app.getPath("userData"), CENTRAL_AUTH_FILE),
+     fetch: accountServiceFetch,
+diff --git a/src/main/analytics-preference-store.ts b/src/main/analytics-preference-store.ts
+index fd743bb..1b64b99 100644
+--- a/src/main/analytics-preference-store.ts
++++ b/src/main/analytics-preference-store.ts
+@@ -30,20 +30,21 @@ export const readSavedAnalyticsPreference = Effect.fn("readSavedAnalyticsPrefere
+   ),
+ );
+ 
+-export const readAnalyticsPreference = Effect.fn("readAnalyticsPreference")((path: string, setupCompleted: boolean) =>
++export const readAnalyticsPreference = Effect.fn("readAnalyticsPreference")((path: string, _setupCompleted: boolean) =>
+   readSavedAnalyticsPreference(path).pipe(
+-    Effect.map((saved): AnalyticsPreference => ({ enabled: saved?.enabled ?? setupCompleted })),
++    // Local-only fork: non-essential telemetry is off until explicit consent.
++    Effect.map((saved): AnalyticsPreference => ({ enabled: saved?.enabled ?? false })),
+   ),
+ );
+ 
+ export const saveAnalyticsDefault = Effect.fn("saveAnalyticsDefault")(function* (
+   path: string,
+-  setupCompleted: boolean,
++  _setupCompleted: boolean,
+ ) {
+   const saved = yield* readPreferenceFile(path, () => true).pipe(
+     Effect.catch((failure) => Effect.succeed(!isMissingFileError(failure.cause))),
+   );
+-  if (!saved) yield* writeAnalyticsPreference(path, setupCompleted, false);
++  if (!saved) yield* writeAnalyticsPreference(path, false, false);
+ });
+ 
+ export function writeAnalyticsPreference(
+diff --git a/src/main/application-services.ts b/src/main/application-services.ts
+index 4d403bc..f9b9a43 100644
+--- a/src/main/application-services.ts
++++ b/src/main/application-services.ts
+@@ -151,7 +151,12 @@ import {
+ } from "../backend/workflows/workflows";
+ import { ACCOUNT_ACTIVITY_PATH, HostAccountActivity } from "./account-activity-reporter";
+ import { type AccountLiveConnection, createAccountLiveConnection } from "./account-live-connection";
+-import { centralAuthApiUrl, createCentralAuthManager, safeStorageCipher } from "./account-service-access";
++import {
++  centralAuthApiUrl,
++  createCentralAuthManager,
++  safeStorageCipher,
++  telemetryOptIn,
++} from "./account-service-access";
+ import { type AcpRegistry, createAcpRegistry } from "./acp-registry";
+ import { AGENT_ACCESS_FILE, AgentAccessStore } from "./agent-access-store";
+ import { type AgentAdminSettingsService, createAgentAdminSettings } from "./agent-admin-settings";
+@@ -4121,7 +4126,9 @@ export async function createApplicationServices({
+     throw new Error(`Unsupported analytics platform: ${analyticsPlatform}`);
+   }
+   performance.mark("openbot:services.remote-desktop");
+-  const analyticsEnabled = (app.isPackaged && appVariant === "production") || analyticsCaptureUrl !== null;
++  // Local-only fork: non-essential telemetry is off unless the user explicitly
++  // opts in. See LOCAL_ONLY.md for the telemetry inventory and rationale.
++  const analyticsEnabled = telemetryOptIn();
+   const analyticsInstallId = analyticsEnabled
+     ? await Effect.runPromise(
+         readAnalyticsInstallId(join(app.getPath("userData"), ANALYTICS_INSTALL_ID_FILE), Date.now()),
+diff --git a/src/main/central-auth-manager.local-only.test.ts b/src/main/central-auth-manager.local-only.test.ts
+new file mode 100644
+index 0000000..c24d5b3
+--- /dev/null
++++ b/src/main/central-auth-manager.local-only.test.ts
+@@ -0,0 +1,38 @@
++import { Effect } from "effect";
++import { describe, expect, it, vi } from "vitest";
++import { CentralAuthManager, LOCAL_ACCOUNT_USER } from "./central-auth-manager";
++
++type AuthFetch = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
++
++function manager(fetch: AuthFetch) {
++  return new CentralAuthManager({
++    apiUrl: "https://api.openbot.run",
++    localOnly: true,
++    storagePath: "/nonexistent/openbot-central-auth-v1.bin",
++    encrypt: (value) => Buffer.from(value),
++    decrypt: (value) => value.toString(),
++    canPersist: () => false,
++    fetch,
++  });
++}
++
++describe("local-only account", () => {
++  it("initializes as a local signed-in user without contacting the account API", async () => {
++    const fetch = vi.fn(() => Promise.reject(new Error("network must not be used")));
++    const auth = manager(fetch);
++    const state = await Effect.runPromise(auth.initialize());
++    expect(state).toEqual({ status: "signed_in", user: LOCAL_ACCOUNT_USER });
++    expect(fetch).not.toHaveBeenCalled();
++    auth.dispose();
++  });
++
++  it("fails authorized requests locally instead of sending them to the cloud", async () => {
++    const fetch = vi.fn(() => Promise.reject(new Error("network must not be used")));
++    const auth = manager(fetch);
++    await Effect.runPromise(auth.initialize());
++    const exit = await Effect.runPromiseExit(auth.requestAuthorized("/v1/me", { method: "GET" }, () => ({})));
++    expect(exit._tag).toBe("Failure");
++    expect(fetch).not.toHaveBeenCalled();
++    auth.dispose();
++  });
++});
+diff --git a/src/main/central-auth-manager.ts b/src/main/central-auth-manager.ts
+index e619aac..a52e027 100644
+--- a/src/main/central-auth-manager.ts
++++ b/src/main/central-auth-manager.ts
+@@ -126,6 +126,7 @@ type AuthFetcher = (input: string | URL | Request, init?: RequestInit) => Promis
+ interface CentralAuthManagerOptions {
+   apiUrl: string;
+   mobileConnectApiUrl?: string;
++  localOnly?: boolean;
+   storagePath: string;
+   encrypt: (value: string) => Buffer;
+   decrypt: (value: Buffer) => string;
+@@ -181,6 +182,17 @@ const STARTUP_RETRY_DELAYS_MS = [250, 500, 1_000, 2_000] as const;
+ const UNAVAILABLE_RETRY_DELAYS_MS = [5_000, 10_000, 20_000, 30_000, 60_000] as const;
+ const MAX_UNAVAILABLE_RETRY_AFTER_SECONDS = 60 * 60;
+ const EMAIL_CODE_REQUEST_TIMEOUT_MS = 35_000;
++
++// Local-only fork: no OpenBot account is needed. All account/remote/cloud
++// features become unavailable; local agents, memory, skills and routines are
++// untouched because they live in the local SQLite database.
++export const LOCAL_ACCOUNT_USER: CentralAuthUser = {
++  id: "local",
++  email: "local@localhost",
++  name: "Local user",
++  avatarUrl: null,
++  analyticsEnabled: false,
++};
+ const HOST_CREDENTIAL_REVOKE_TIMEOUT_MS = 5_000;
+ const RESEND_FALLBACK_DELAY_MS = 60_000;
+ const DEFINITIVE_EMAIL_CODE_REQUEST_FAILURES = new Set([
+@@ -294,6 +306,7 @@ export class CentralAuthManager extends EventEmitter<CentralAuthEvents> {
+       emailCodeRequestTimeoutMs: options.emailCodeRequestTimeoutMs ?? EMAIL_CODE_REQUEST_TIMEOUT_MS,
+       companySignInBrowser: options.companySignInBrowser ?? null,
+       confirmSessionAtStart: options.confirmSessionAtStart ?? false,
++      localOnly: options.localOnly ?? false,
+     };
+   }
+ 
+@@ -1972,6 +1985,9 @@ export class CentralAuthManager extends EventEmitter<CentralAuthEvents> {
+     this: CentralAuthManager,
+   ): Effect.fn.Return<CentralAuthState, CentralAuthOperationError, CentralAuthTransport> {
+     this.#setState({ status: "loading" });
++    if (this.#options.localOnly) {
++      return this.#setState({ status: "signed_in", user: LOCAL_ACCOUNT_USER });
++    }
+     let keyringChanged = false;
+     if (this.#options.canPersist()) {
+       let stage: StoredSessionStage = "read";
+@@ -2692,6 +2708,10 @@ export class CentralAuthManager extends EventEmitter<CentralAuthEvents> {
+     decoder: (value: unknown, response: Response) => T,
+     timeoutMs = 10_000,
+   ): Effect.fn.Return<T, CentralAuthOperationError, CentralAuthTransport> {
++    if (this.#options.localOnly)
++      return yield* new CentralAuthOperationError({
++        cause: new Error("Local-only build: cloud account services are disabled."),
++      });
+     const deadline = AbortSignal.timeout(timeoutMs);
+     const response = yield* CentralAuthTransport.use((transport) =>
+       transport.fetch(new URL(path, this.#options.apiUrl), {
+diff --git a/src/renderer/src/analytics.ts b/src/renderer/src/analytics.ts
+index 1d91df2..98d38d6 100644
+--- a/src/renderer/src/analytics.ts
++++ b/src/renderer/src/analytics.ts
+@@ -878,6 +878,12 @@ class DesktopAnalytics {
+   }
+ 
+   configure(appInfo: AppInfo): boolean {
++    // Local-only fork: renderer analytics stays off unless the user set the
++    // explicit opt-in that main passes through appInfo.analyticsCaptureUrl.
++    const localOnly = !appInfo.analyticsCaptureUrl;
++    this.#disabled = localOnly;
++    this.#pending = [];
++    if (localOnly) return false;
+     configureDesktopReports(appInfo, this.#trackingEnabled, this.#identity);
+     if (this.#client) return true;
+     if (!shouldEnableDesktopAnalytics(appInfo, this.#productionBuild)) {
+diff --git a/src/renderer/src/features/account/account-context.tsx b/src/renderer/src/features/account/account-context.tsx
+index dad0aa2..bda0934 100644
+--- a/src/renderer/src/features/account/account-context.tsx
++++ b/src/renderer/src/features/account/account-context.tsx
+@@ -41,7 +41,18 @@ function authFailureCode(value: string | undefined): string {
+ const Auth = createSimpleContext({
+   name: "Auth",
+   init: () => {
+-    const [centralAuth, setCentralAuth] = createSignal<CentralAuthState>({ status: "loading" });
++    // Local-only fork: the main process reports a synthetic local account, so
++    // the workspace opens with no sign-in screen and no hosted API calls.
++    const [centralAuth, setCentralAuth] = createSignal<CentralAuthState>({
++      status: "signed_in",
++      user: {
++        id: "local",
++        email: "local@localhost",
++        name: "Local user",
++        avatarUrl: null,
++        analyticsEnabled: false,
++      },
++    });
+     const [authSuccessVisible, setAuthSuccessVisible] = createSignal(false);
+     const [accountUsageState, setAccountUsageState] = createStore<{
+       targetKey: string | null;

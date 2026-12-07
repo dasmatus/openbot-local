@@ -1,0 +1,142 @@
+From e256eb6d8cb2355d9b8ed789f29490d123433bdb Mon Sep 17 00:00:00 2001
+From: OpenBot <335604065+openbotgit[bot]@users.noreply.github.com>
+Date: Sun, 6 Dec 2026 10:00:29 +0100
+Subject: [PATCH 2/7] Add local-only launcher and fix local account startup
+
+- launch-local-only.sh runs the fork with an isolated user-data dir
+- Local account email uses a valid address accepted by the team store
+- Disable hosted plugin-catalog refresh in local-only mode
+- Document the reversible launch path
+
+Co-authored-by: OpenBot <335604065+openbotgit[bot]@users.noreply.github.com>
+---
+ .gitignore                                    |  1 +
+ LOCAL_ONLY.md                                 | 14 ++++++++++++++
+ launch-local-only.sh                          | 19 +++++++++++++++++++
+ src/main/application-services.ts              |  5 +++--
+ .../central-auth-manager.local-only.test.ts   |  4 ++++
+ src/main/central-auth-manager.ts              |  2 +-
+ .../src/features/account/account-context.tsx  |  2 +-
+ 7 files changed, 43 insertions(+), 4 deletions(-)
+ create mode 100755 launch-local-only.sh
+
+diff --git a/.gitignore b/.gitignore
+index 963a6f9..af9ab96 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -1,6 +1,7 @@
+ node_modules/
+ *.tsbuildinfo
+ out/
++.local-only-user-data/
+ out-*/
+ dist/
+ apps/*/dist/
+diff --git a/LOCAL_ONLY.md b/LOCAL_ONLY.md
+index fa51576..c40300e 100644
+--- a/LOCAL_ONLY.md
++++ b/LOCAL_ONLY.md
+@@ -18,6 +18,20 @@ needed for agents, memory, skills, routines, chats, files, or the browser.
+ Local data is unchanged: agents, conversations, memories, skills and routines
+ remain in `openbot.db` under the Electron user-data directory.
+ 
++## Launching this fork
++
++Use `./launch-local-only.sh` from this directory. It starts the fork's own
++Electron binary with `out/main/start.js` and an isolated user-data directory
++(`.local-only-user-data`), so it never touches the packaged app or its profile.
++To use a backed-up copy of an existing profile instead:
++
++```bash
++OPENBOT_USER_DATA_DIR=/path/to/copied/profile ./launch-local-only.sh
++```
++
++Do not point it at the running app's user-data directory while that app is
++open. No system files are changed.
++
+ ## What still needs the network
+ 
+ - The AI model provider you choose (Codex, Claude, Grok, OpenCode, etc.) and
+diff --git a/launch-local-only.sh b/launch-local-only.sh
+new file mode 100755
+index 0000000..d0a8ca9
+--- /dev/null
++++ b/launch-local-only.sh
+@@ -0,0 +1,19 @@
++#!/usr/bin/env bash
++# Launch the local-only OpenBot fork without touching /opt/openbot or the
++# currently running app. Uses an isolated user-data directory by default.
++set -euo pipefail
++
++ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
++ELECTRON="$ROOT/node_modules/electron/dist/electron"
++
++# Isolated data dir. To use a copy of the real profile instead, set
++# OPENBOT_USER_DATA_DIR to a backed-up copy path before running this script.
++USER_DATA_DIR="${OPENBOT_USER_DATA_DIR:-$ROOT/.local-only-user-data}"
++mkdir -p "$USER_DATA_DIR"
++
++export OPENBOT_LOCAL_ONLY=1
++
++exec "$ELECTRON" \
++  --no-sandbox \
++  --user-data-dir="$USER_DATA_DIR" \
++  "$ROOT/out/main/start.js" "$@"
+diff --git a/src/main/application-services.ts b/src/main/application-services.ts
+index f9b9a43..a9453c3 100644
+--- a/src/main/application-services.ts
++++ b/src/main/application-services.ts
+@@ -2274,9 +2274,10 @@ export async function createApplicationServices({
+     ),
+     resolveApiUrl: (path) => centralAuth.resolveApiUrl(path),
+   });
+-  const pluginCatalogRefresh = Effect.runFork(pluginCatalog.refreshLoop());
++  // Local-only fork: use the bundled snapshot only; never fetch the hosted catalog.
++  const pluginCatalogRefresh = telemetryOptIn() ? Effect.runFork(pluginCatalog.refreshLoop()) : null;
+   teardown.push(TEARDOWN_ORDER.pluginCatalog, "the plugin catalog refresh", () =>
+-    Effect.runPromise(Fiber.interrupt(pluginCatalogRefresh)),
++    pluginCatalogRefresh ? Effect.runPromise(Fiber.interrupt(pluginCatalogRefresh)) : Effect.void,
+   );
+   providerRuntimes.setCatalogNpxApps(
+     (config) =>
+diff --git a/src/main/central-auth-manager.local-only.test.ts b/src/main/central-auth-manager.local-only.test.ts
+index c24d5b3..b3092da 100644
+--- a/src/main/central-auth-manager.local-only.test.ts
++++ b/src/main/central-auth-manager.local-only.test.ts
+@@ -17,6 +17,10 @@ function manager(fetch: AuthFetch) {
+ }
+ 
+ describe("local-only account", () => {
++  it("uses an email accepted by the local team store", () => {
++    expect(LOCAL_ACCOUNT_USER.email).toMatch(/^[^@\s]+@[^@\s]+\.[^@\s]+$/u);
++  });
++
+   it("initializes as a local signed-in user without contacting the account API", async () => {
+     const fetch = vi.fn(() => Promise.reject(new Error("network must not be used")));
+     const auth = manager(fetch);
+diff --git a/src/main/central-auth-manager.ts b/src/main/central-auth-manager.ts
+index a52e027..41df0a6 100644
+--- a/src/main/central-auth-manager.ts
++++ b/src/main/central-auth-manager.ts
+@@ -188,7 +188,7 @@ const EMAIL_CODE_REQUEST_TIMEOUT_MS = 35_000;
+ // untouched because they live in the local SQLite database.
+ export const LOCAL_ACCOUNT_USER: CentralAuthUser = {
+   id: "local",
+-  email: "local@localhost",
++  email: "local@example.com",
+   name: "Local user",
+   avatarUrl: null,
+   analyticsEnabled: false,
+diff --git a/src/renderer/src/features/account/account-context.tsx b/src/renderer/src/features/account/account-context.tsx
+index bda0934..811f903 100644
+--- a/src/renderer/src/features/account/account-context.tsx
++++ b/src/renderer/src/features/account/account-context.tsx
+@@ -47,7 +47,7 @@ const Auth = createSimpleContext({
+       status: "signed_in",
+       user: {
+         id: "local",
+-        email: "local@localhost",
++        email: "local@example.com",
+         name: "Local user",
+         avatarUrl: null,
+         analyticsEnabled: false,

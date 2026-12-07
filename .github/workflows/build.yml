@@ -1,0 +1,119 @@
+name: Build local-only OpenBot
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  # The fork that holds the local-only work, and the upstream commit the
+  # patches in patches/ apply to. Keep BASE_REF in step with the patch set:
+  # scripts/sync-patches.sh prints the base it exported from.
+  FORK_REPOSITORY: dasmatus/openbot
+  FORK_BRANCH: local-only-no-account
+  BASE_REF: 75e44d8e0ce82b710f4a1bf5b42e73c65c5eb406
+  BUN_VERSION: "1.4.2"
+  NODE_VERSION: "24"
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Linux AppImage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Check out this repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check out the fork at the pinned base and apply the patches
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init --quiet source
+          git -C source remote add origin "https://github.com/${FORK_REPOSITORY}.git"
+          git -C source fetch --quiet --filter=blob:none origin "${BASE_REF}"
+          git -C source checkout --quiet FETCH_HEAD
+          git -C source config user.name "openbot-local CI"
+          git -C source config user.email "openbot-local@users.noreply.github.com"
+
+          shopt -s nullglob
+          patches=(patches/*.patch)
+          if [ "${#patches[@]}" -eq 0 ]; then
+            echo "No patches found in patches/." >&2
+            exit 1
+          fi
+          git -C source am --keep-cr "${patches[@]/#/$PWD/}"
+          git -C source log --oneline -n 10
+
+      - name: Warn when the patch set differs from the fork branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          git -C source fetch --quiet --filter=blob:none origin "${FORK_BRANCH}"
+          if ! git -C source diff --quiet FETCH_HEAD HEAD; then
+            echo "::warning::patches/ no longer matches ${FORK_BRANCH}. Run scripts/sync-patches.sh to refresh it."
+          fi
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Install dependencies
+        working-directory: source
+        run: bun install --frozen-lockfile
+
+      - name: Build the Linux AppImage
+        working-directory: source
+        run: bun run dist:linux
+
+      - name: Collect the AppImage and checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts
+          shopt -s nullglob
+          appimages=(source/dist/*.AppImage)
+          if [ "${#appimages[@]}" -ne 1 ]; then
+            echo "Expected one AppImage, found ${#appimages[@]}." >&2
+            exit 1
+          fi
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            label="${GITHUB_REF_NAME#v}"
+          else
+            label="build-${GITHUB_RUN_NUMBER}"
+          fi
+          cp "${appimages[0]}" "artifacts/OpenBot-local-${label}-x86_64.AppImage"
+          (cd artifacts && sha256sum ./*.AppImage > SHA256SUMS)
+          cat artifacts/SHA256SUMS
+
+      - name: Upload the build
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: openbot-local-${{ github.ref_name }}-${{ github.run_number }}
+          path: artifacts/*
+          if-no-files-found: error
+
+      - name: Publish the release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            artifacts/*.AppImage
+            artifacts/SHA256SUMS
+          generate_release_notes: true

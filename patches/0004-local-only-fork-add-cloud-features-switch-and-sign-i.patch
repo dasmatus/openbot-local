@@ -1,0 +1,182 @@
+From 59ffea37026757223be4eab982b3cc499db9122f Mon Sep 17 00:00:00 2001
+From: OpenBot <335604065+openbotgit[bot]@users.noreply.github.com>
+Date: Sun, 6 Dec 2026 11:17:40 +0100
+Subject: [PATCH 4/7] local-only fork: add cloud features switch and sign-in
+ profile label
+
+---
+ packages/i18n/src/messages/ar/settings.ts                 | 4 ++++
+ packages/i18n/src/messages/de/settings.ts                 | 4 ++++
+ packages/i18n/src/messages/en/settings.ts                 | 6 +++++-
+ packages/i18n/src/messages/es/settings.ts                 | 4 ++++
+ packages/i18n/src/messages/fr/settings.ts                 | 4 ++++
+ packages/ui/src/features/settings/app-settings.ts         | 2 ++
+ src/renderer/src/features/settings/SettingsGeneralTab.tsx | 7 +++++++
+ src/renderer/src/features/settings/profile-share-image.ts | 6 +++++-
+ 8 files changed, 35 insertions(+), 2 deletions(-)
+
+diff --git a/packages/i18n/src/messages/ar/settings.ts b/packages/i18n/src/messages/ar/settings.ts
+index 3f66605..948d6d6 100644
+--- a/packages/i18n/src/messages/ar/settings.ts
++++ b/packages/i18n/src/messages/ar/settings.ts
+@@ -399,6 +399,9 @@ export const messages = {
+   "settings.analytics.title": "ربط التحليلات بحسابي",
+   "settings.analytics.description":
+     "مفعّل: تُرسل بيانات الاستخدام والموثوقية الوصفية إلى تحليلات OpenBot المستضافة ذاتيًا مع معرّف حسابك وبريدك الإلكتروني، ومع المواقع التي تزورها أنت ووكلاؤك، واستخدام الأدوات وملخص يومي لإعدادك. متوقف: يُرسل الاستخدام الأساسي فقط، مثل الأدوار وأعداد الرموز، مع معرّف تثبيت عشوائي. لا تُرسل الدردشات والملفات والموجّهات أبدًا.",
++  "settings.cloudFeatures.title": "Enable cloud features",
++  "settings.cloudFeatures.description":
++    "On: account service connects to api.openbot.run for account management, model providers, and cloud functionality. Off: local-only mode - no account required, synthetic local user, all features work offline without cloud calls.",
+   "settings.analytics.webDescription":
+     "مفعّل: تُرسل بيانات الاستخدام والموثوقية الوصفية إلى تحليلات OpenBot المستضافة ذاتيًا مع معرّف حسابك وبريدك الإلكتروني. متوقف: تُرسل البيانات الوصفية نفسها مع معرّف تثبيت عشوائي فقط. لا تُرسل الدردشات والملفات والموجّهات أبدًا. ينطبق هذا الإعداد على هذا المتصفح.",
+   "settings.tab.general.title": "عام",
+@@ -563,6 +566,7 @@ export const messages = {
+   "settings.profile.share.copy": "نسخ الصورة",
+   "settings.profile.share.save": "حفظ الصورة",
+   "settings.profile.share.copied": "تم نسخ الصورة",
++  "settings.profile.signIn": "Enable account",
+   "settings.profile.share.copyFailed": "تعذّر نسخ الصورة.",
+   "settings.profile.share.createFailed": "تعذّر إنشاء الصورة.",
+   "settings.profile.share.fileName": "openbot-activity.png",
+diff --git a/packages/i18n/src/messages/de/settings.ts b/packages/i18n/src/messages/de/settings.ts
+index 5154f44..b04d1a0 100644
+--- a/packages/i18n/src/messages/de/settings.ts
++++ b/packages/i18n/src/messages/de/settings.ts
+@@ -407,6 +407,9 @@ export const messages = {
+   "settings.analytics.title": "Analysedaten mit meinem Konto verknüpfen",
+   "settings.analytics.description":
+     "An: Nutzungs- und Zuverlässigkeitsmetadaten gehen mit deiner Konto-ID und E-Mail-Adresse an das von OpenBot selbst betriebene Analysesystem, mit den Websites, die du und deine Agenten besuchen, der Tool-Nutzung und einer täglichen Übersicht deiner Einrichtung. Aus: Nur die grundlegende Nutzung, etwa Durchläufe und Token-Zahlen, geht mit einer zufälligen Installations-ID. Chats, Dateien und Prompts werden nie gesendet.",
++  "settings.cloudFeatures.title": "Enable cloud features",
++  "settings.cloudFeatures.description":
++    "On: account service connects to api.openbot.run for account management, model providers, and cloud functionality. Off: local-only mode - no account required, synthetic local user, all features work offline without cloud calls.",
+   "settings.analytics.webDescription":
+     "An: Nutzungs- und Zuverlässigkeitsmetadaten gehen mit deiner Konto-ID und E-Mail-Adresse an das von OpenBot selbst betriebene Analysesystem. Aus: Dieselben Metadaten gehen nur mit einer zufälligen Installations-ID. Chats, Dateien und Prompts werden nie gesendet. Diese Einstellung gilt für diesen Browser.",
+   "settings.tab.general.title": "Allgemein",
+@@ -571,6 +574,7 @@ export const messages = {
+   "settings.profile.share.copy": "Bild kopieren",
+   "settings.profile.share.save": "Bild speichern",
+   "settings.profile.share.copied": "Bild kopiert",
++  "settings.profile.signIn": "Enable account",
+   "settings.profile.share.copyFailed": "Das Bild konnte nicht kopiert werden.",
+   "settings.profile.share.createFailed": "Das Bild konnte nicht erstellt werden.",
+   "settings.profile.share.fileName": "openbot-activity.png",
+diff --git a/packages/i18n/src/messages/en/settings.ts b/packages/i18n/src/messages/en/settings.ts
+index b630f43..7b1800e 100644
+--- a/packages/i18n/src/messages/en/settings.ts
++++ b/packages/i18n/src/messages/en/settings.ts
+@@ -393,7 +393,10 @@ export const messages = defineMessages("settings", {
+   "settings.agentDock.agents.empty": "This server has no agents yet.",
+   "settings.analytics.title": "Link analytics to my account",
+   "settings.analytics.description":
+-    "On: usage and reliability metadata goes to OpenBot’s self-hosted analytics with your account ID and email, with the websites that you and your agents visit, tool use and a daily summary of your setup. Off: only basic usage, such as turns and token counts, goes with a random install ID. Chats, files and prompts are never sent.",
++    "On: usage and reliability metadata goes to OpenBot's self-hosted analytics with your account ID and email, with the websites that you and your agents visit, tool use and a daily summary of your setup. Off: only basic usage, such as turns and token counts, goes with a random install ID. Chats, files and prompts are never sent.",
++  "settings.cloudFeatures.title": "Enable cloud features",
++  "settings.cloudFeatures.description":
++    "On: account service connects to api.openbot.run for account management, model providers, and cloud functionality. Off: local-only mode - no account required, synthetic local user, all features work offline without cloud calls.",
+   "settings.analytics.webDescription":
+     "On: usage and reliability metadata goes to OpenBot’s self-hosted analytics with your account ID and email. Off: the same metadata goes with a random install ID only. Chats, files and prompts are never sent. This setting applies to this browser.",
+   "settings.tab.general.title": "General",
+@@ -555,6 +558,7 @@ export const messages = defineMessages("settings", {
+   "settings.profile.share.title": "Share your activity",
+   "settings.profile.share.imageAlt": "Your OpenBot activity in the past six months",
+   "settings.profile.share.copy": "Copy image",
++  "settings.profile.signIn": "Sign in",
+   "settings.profile.share.save": "Save image",
+   "settings.profile.share.copied": "Image copied",
+   "settings.profile.share.copyFailed": "Could not copy the image.",
+diff --git a/packages/i18n/src/messages/es/settings.ts b/packages/i18n/src/messages/es/settings.ts
+index 309068e..67decf0 100644
+--- a/packages/i18n/src/messages/es/settings.ts
++++ b/packages/i18n/src/messages/es/settings.ts
+@@ -407,6 +407,9 @@ export const messages = {
+   "settings.analytics.title": "Vincular la analítica a mi cuenta",
+   "settings.analytics.description":
+     "Activado: los metadatos de uso y fiabilidad se envían al sistema de análisis alojado por OpenBot con tu ID de cuenta y correo electrónico, junto con los sitios web que visitáis tú y tus agentes, el uso de herramientas y un resumen diario de tu configuración. Desactivado: solo se envía el uso básico, como turnos y recuentos de tokens, con un ID de instalación aleatorio. Nunca se envían chats, archivos ni prompts.",
++  "settings.cloudFeatures.title": "Enable cloud features",
++  "settings.cloudFeatures.description":
++    "On: account service connects to api.openbot.run for account management, model providers, and cloud functionality. Off: local-only mode - no account required, synthetic local user, all features work offline without cloud calls.",
+   "settings.analytics.webDescription":
+     "Activado: los metadatos de uso y fiabilidad se envían al sistema de análisis alojado por OpenBot con tu ID de cuenta y correo electrónico. Desactivado: los mismos metadatos se envían solo con un ID de instalación aleatorio. Nunca se envían chats, archivos ni prompts. Este ajuste se aplica a este navegador.",
+   "settings.tab.general.title": "General",
+@@ -570,6 +573,7 @@ export const messages = {
+   "settings.profile.share.copy": "Copiar imagen",
+   "settings.profile.share.save": "Guardar imagen",
+   "settings.profile.share.copied": "Imagen copiada",
++  "settings.profile.signIn": "Enable account",
+   "settings.profile.share.copyFailed": "No se pudo copiar la imagen.",
+   "settings.profile.share.createFailed": "No se pudo crear la imagen.",
+   "settings.profile.share.fileName": "openbot-activity.png",
+diff --git a/packages/i18n/src/messages/fr/settings.ts b/packages/i18n/src/messages/fr/settings.ts
+index 52aa39b..d65f3c7 100644
+--- a/packages/i18n/src/messages/fr/settings.ts
++++ b/packages/i18n/src/messages/fr/settings.ts
+@@ -410,6 +410,9 @@ export const messages = {
+   "settings.analytics.title": "Lier les données analytiques à mon compte",
+   "settings.analytics.description":
+     "Activé : les métadonnées d’utilisation et de fiabilité sont envoyées aux services analytiques auto-hébergés d’OpenBot avec l’identifiant et l’e-mail de votre compte, ainsi que les sites web que vous et vos agents visitez, l’utilisation des outils et un résumé quotidien de votre configuration. Désactivé : seule l’utilisation de base, comme les tours et le nombre de tokens, est envoyée avec un identifiant d’installation aléatoire. Les conversations, fichiers et prompts ne sont jamais envoyés.",
++  "settings.cloudFeatures.title": "Enable cloud features",
++  "settings.cloudFeatures.description":
++    "On: account service connects to api.openbot.run for account management, model providers, and cloud functionality. Off: local-only mode - no account required, synthetic local user, all features work offline without cloud calls.",
+   "settings.analytics.webDescription":
+     "Activé : les métadonnées d’utilisation et de fiabilité sont envoyées aux services analytiques auto-hébergés d’OpenBot avec l’identifiant et l’e-mail de votre compte. Désactivé : les mêmes métadonnées sont envoyées avec un identifiant d’installation aléatoire uniquement. Les conversations, fichiers et prompts ne sont jamais envoyés. Ce réglage s’applique à ce navigateur.",
+   "settings.tab.general.title": "Général",
+@@ -578,6 +581,7 @@ export const messages = {
+   "settings.profile.share.copy": "Copier l’image",
+   "settings.profile.share.save": "Enregistrer l’image",
+   "settings.profile.share.copied": "Image copiée",
++  "settings.profile.signIn": "Enable account",
+   "settings.profile.share.copyFailed": "Impossible de copier l’image.",
+   "settings.profile.share.createFailed": "Impossible de créer l’image.",
+   "settings.profile.share.fileName": "openbot-activity.png",
+diff --git a/packages/ui/src/features/settings/app-settings.ts b/packages/ui/src/features/settings/app-settings.ts
+index 52564eb..519ac40 100644
+--- a/packages/ui/src/features/settings/app-settings.ts
++++ b/packages/ui/src/features/settings/app-settings.ts
+@@ -55,6 +55,7 @@ export interface GeneralSettingsValue {
+   autoInstallUpdates: boolean;
+   earlyAccessUpdates: boolean;
+   productAnalytics: boolean;
++  cloudFeatures: boolean;
+ }
+ 
+ export const DEFAULT_GENERAL_SETTINGS: GeneralSettingsValue = {
+@@ -92,4 +93,5 @@ export const DEFAULT_GENERAL_SETTINGS: GeneralSettingsValue = {
+   autoInstallUpdates: false,
+   earlyAccessUpdates: false,
+   productAnalytics: false,
++  cloudFeatures: false,
+ };
+diff --git a/src/renderer/src/features/settings/SettingsGeneralTab.tsx b/src/renderer/src/features/settings/SettingsGeneralTab.tsx
+index 182f495..2711315 100644
+--- a/src/renderer/src/features/settings/SettingsGeneralTab.tsx
++++ b/src/renderer/src/features/settings/SettingsGeneralTab.tsx
+@@ -152,6 +152,13 @@ export function SettingsGeneralTab(props: SettingsGeneralTabProps) {
+               label={i18n.t("settings.analytics.title")}
+               description={i18n.t("settings.analytics.description")}
+             />
++            <SwitchField
++              data-settings-row="settings.cloudFeatures.title"
++              checked={props.value.cloudFeatures}
++              onChange={(checked) => props.onUpdateSetting("cloudFeatures", checked)}
++              label={i18n.t("settings.cloudFeatures.title")}
++              description={i18n.t("settings.cloudFeatures.description")}
++            />
+           </ItemGroup>
+         </SettingsSection>
+       </Show>
+diff --git a/src/renderer/src/features/settings/profile-share-image.ts b/src/renderer/src/features/settings/profile-share-image.ts
+index a8c3a31..c7021c8 100644
+--- a/src/renderer/src/features/settings/profile-share-image.ts
++++ b/src/renderer/src/features/settings/profile-share-image.ts
+@@ -105,7 +105,11 @@ async function drawHeader(
+   const logoSize = 56;
+   const textX = PAD + AVATAR + 24;
+   const textWidth = WIDTH - PAD - logoSize - 24 - textX;
+-  const name = account.name?.trim() || account.email.split("@")[0] || account.email;
++  // Local-only fork: show sign-in button instead of email in profile
++  const isLocalOnly = account.email === "local@example.com";
++  const name = isLocalOnly
++    ? t("settings.profile.signIn")
++    : account.name?.trim() || account.email.split("@")[0] || account.email;
+   context.fillStyle = colors.text;
+   context.font = `600 40px ${FONT}`;
+   const nameLine = context.measureText(name).width > textWidth ? ellipsize(context, name, textWidth) : name;
