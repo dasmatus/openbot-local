@@ -30,6 +30,7 @@ jobs:
   linux:
     name: Linux AppImage
     runs-on: ubuntu-24.04
+    container: ghcr.io/losos-project/common:latest
     timeout-minutes: 60
     steps:
       - name: Check out this repository
@@ -66,15 +67,8 @@ jobs:
             echo "::warning::patches/ no longer matches ${FORK_BRANCH}. Run scripts/sync-patches.sh to refresh it."
           fi
 
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
-
-      - name: Set up Node
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: ${{ env.NODE_VERSION }}
+      - name: Install Bun and Node.js
+        run: nix profile add nixpkgs#bun nixpkgs#nodejs_24
 
       - name: Install dependencies
         working-directory: source
